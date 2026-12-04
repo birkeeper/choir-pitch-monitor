@@ -102,8 +102,11 @@ let analysing = false;
 let decoding = false;
 let cancelDecoding = false;
 
-function alertUser(message, variant = 'danger') {
+/** Show a dismissible alert. `id` names it; `onClosed` is called once it has been dismissed. */
+function alertUser(message, variant = 'danger', id = null, onClosed = null) {
     const wrapper = document.createElement('div');
+    if (id) { wrapper.id = id; }
+    if (onClosed) { wrapper.addEventListener('closed.bs.alert', onClosed); }
     wrapper.className = `alert alert-${variant} alert-dismissible fade show py-2`;
     wrapper.setAttribute('role', 'alert');
     wrapper.textContent = message;
@@ -456,9 +459,76 @@ for (const type of ['timeupdate', 'seeked', 'loadedmetadata']) {
     elements.audio.addEventListener(type, showPlayhead);
 }
 
+// --- updates --------------------------------------------------------------------------------
+// The same method as the choir practice app. A new service worker installs in the background and
+// waits; the page then shows a banner, and when that is dismissed (or the app is restarted) the
+// worker is told to take over. It deletes the old cache, and the page reloads.
+
+function promptForUpdate(waitingWorker) {
+    if (document.getElementById('update')) { return; }
+    alertUser(
+        'A new update of the app is available. When you dismiss this message or restart the app, '
+        + 'the update is installed.',
+        'warning', 'update',
+        () => {
+            alertUser('Update installing... When the installation has finished, the app will be '
+                + 'reloaded automatically.', 'warning', 'update');
+            waitingWorker.postMessage({ type: 'skipWaiting' });
+        },
+    );
+}
+
+// A new worker can already be installing when the page registers (iOS checks on navigation), so
+// "updatefound" would be missed: look at the installing and waiting slots at startup and whenever
+// the app becomes visible again, as well as listening for the event.
+const watchedWorkers = new WeakSet();
+
+function watchInstallingWorker(registration, installing) {
+    if (watchedWorkers.has(installing)) { return; }
+    watchedWorkers.add(installing);
+    installing.addEventListener('statechange', () => {
+        // registration.active tells an update from the very first install.
+        if (installing.state === 'installed' && registration.active) { promptForUpdate(installing); }
+    });
+}
+
+function checkForUpdatedWorker(registration) {
+    if (!registration.active) { return; }
+    if (registration.waiting) {
+        promptForUpdate(registration.waiting);
+    } else if (registration.installing) {
+        watchInstallingWorker(registration, registration.installing);
+    }
+}
+
+let reloadingForUpdate = false;
+function reloadForUpdate() {
+    // 'controllerchange' and the worker's 'activated' message can both arrive.
+    if (reloadingForUpdate) { return; }
+    reloadingForUpdate = true;
+    window.location.reload();
+}
+
 if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./service-worker.js')
-        .catch((error) => console.warn('service worker registration failed:', error));
+    navigator.serviceWorker.register('./service-worker.js').then((registration) => {
+        checkForUpdatedWorker(registration);
+        registration.addEventListener('updatefound', () => {
+            if (registration.installing) { watchInstallingWorker(registration, registration.installing); }
+        });
+        registration.update();
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                registration.update();
+                checkForUpdatedWorker(registration);
+            }
+        });
+    }, (error) => console.warn('service worker registration failed:', error));
+
+    navigator.serviceWorker.addEventListener('controllerchange', reloadForUpdate);
+    // controllerchange is unreliable on iOS, so the worker also says when it has taken over.
+    navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data?.type === 'activated') { reloadForUpdate(); }
+    });
 }
 
 console.log(`Choir Pitch Monitor ${VERSION}: ${N_BINS} salience bins, `

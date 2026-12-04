@@ -44,7 +44,8 @@ self.addEventListener("install", (event) => {
         // addAll is atomic: one missing asset fails the whole install rather than leaving a cache
         // that is quietly incomplete.
         await cache.addAll(PRECACHE);
-        await self.skipWaiting();
+        // No skipWaiting() here: the new worker waits until the page, having told the user about
+        // the update, sends it a 'skipWaiting' message (below).
     })());
 });
 
@@ -55,7 +56,15 @@ self.addEventListener("activate", (event) => {
             names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name)),
         );
         await self.clients.claim();
+        // 'controllerchange' is unreliable on iOS, so also tell the open pages to reload.
+        for (const client of await self.clients.matchAll({ includeUncontrolled: true })) {
+            client.postMessage({ type: "activated" });
+        }
     })());
+});
+
+self.addEventListener("message", (event) => {
+    if (event.data?.type === "skipWaiting") { self.skipWaiting(); }
 });
 
 self.addEventListener("fetch", (event) => {
