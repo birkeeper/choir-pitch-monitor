@@ -13,7 +13,7 @@
     <meta name="robots" content="noindex">
 </head>
 <body>
-<div class="container-xl d-flex flex-column align-items-center w-100">
+<div class="container-fluid d-flex flex-column align-items-center w-100">
 
     <div class="d-flex flex-row align-items-center mt-2 border border-2 rounded-2 w-100">
         <div class="d-inline-block flex-shrink-0 flex-grow-0 ms-2 mt-2 mb-2" style="width: 4rem">
@@ -44,11 +44,12 @@
             </div>
             <span id="progressLabel" class="flex-grow-0 flex-shrink-0 mx-2 text-nowrap">idle</span>
         </div>
-        <div id="player" class="d-flex flex-row flex-wrap align-items-center mx-2 mb-2 d-none">
-            <audio id="audioElement" controls controlsList="noplaybackrate" class="w-auto me-3"></audio>
-            <label class="setting mb-0">speed
-                <select id="speed"></select>
-            </label>
+        <div id="player" class="d-flex flex-column mx-2 mb-2 d-none">
+            <audio id="audioElement" controls controlsList="noplaybackrate" class="w-100"></audio>
+            <div class="d-flex flex-row align-items-center flex-shrink-1 flex-grow-0" title="Playback speed">
+                <input type="range" id="speed" class="form-range flex-grow-0 flex-shrink-1" aria-label="Playback speed">
+                <span id="speedValue" class="flex-grow-0 flex-shrink-0 mx-2"></span>
+            </div>
         </div>
     </div>
 
@@ -68,11 +69,11 @@
                 <div id="otherKeys" class="dropdown-menu key-menu"></div>
             </div>
             <label class="setting ms-2" title="The window of the drift and spread: shorter shows quicker changes, longer is steadier">smoothness
-                <input type="range" id="smoothness" class="align-middle">
+                <input type="range" id="smoothness" class="form-range align-middle">
                 <span id="smoothnessValue"></span>
             </label>
             <label class="setting ms-2" title="Fisheye zoom of the time axis around the pointer (or the playhead)">zoom
-                <input type="range" id="zoom" class="align-middle" min="1" step="0.1" value="1">
+                <input type="range" id="zoom" class="form-range align-middle" min="1" step="0.1" value="1">
                 <span id="zoomValue"></span>
             </label>
         </div>

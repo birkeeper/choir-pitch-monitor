@@ -43,6 +43,23 @@ audio {
     width: 10rem;
 }
 
+/* The sliders are Bootstrap's form-range, with the thumb in the text colour, as in the choir
+   practice app. */
+.form-range::-webkit-slider-thumb {
+    background-color: var(--bs-body-color) !important;
+}
+
+.form-range::-moz-range-thumb {
+    background-color: var(--bs-body-color) !important;
+    border-color: var(--bs-body-color) !important;
+}
+
+#speedValue {
+    display: inline-block;
+    width: 3.5rem;
+    font-variant-numeric: tabular-nums;
+}
+
 #smoothnessValue {
     display: inline-block;
     width: 2.5rem;

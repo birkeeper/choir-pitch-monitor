@@ -18,10 +18,8 @@ import {
     SAMPLE_RATE, FRAME_RATE, CENTS_PER_BIN, N_BINS, REFERENCE_A4,
     DEFAULT_THRESHOLD, DEFAULT_REFINE, FISHEYE_MAGNIFICATION_MAX,
     KEY_FIT_SMOOTHNESS_MIN, KEY_FIT_SMOOTHNESS_MAX, KEY_FIT_SMOOTHNESS_STEP,
-    KEY_FIT_SMOOTHNESS_DEFAULT,
+    KEY_FIT_SMOOTHNESS_DEFAULT, PLAYBACK_RATE_MIN, PLAYBACK_RATE_MAX, PLAYBACK_RATE_STEP,
 } from './constants.js';
-
-const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5];
 
 // Set by version.js, which the page loads before this module; it also names the service worker's cache.
 const VERSION = self.APP_VERSION;
@@ -38,6 +36,7 @@ const elements = {
     player: document.getElementById('player'),
     audio: document.getElementById('audioElement'),
     speed: document.getElementById('speed'),
+    speedValue: document.getElementById('speedValue'),
     key: document.getElementById('key'),
     otherKeys: document.getElementById('otherKeys'),
     otherKeysButton: document.getElementById('otherKeysButton'),
@@ -79,13 +78,9 @@ for (const key of KEY_SIGNATURES) {
 }
 updateOtherKeys();
 
-for (const rate of PLAYBACK_RATES) {
-    const option = document.createElement('option');
-    option.value = String(rate);
-    option.textContent = `${rate}\u00d7`;
-    elements.speed.appendChild(option);
-}
-elements.speed.value = '1';
+Object.assign(elements.speed, {
+    min: PLAYBACK_RATE_MIN, max: PLAYBACK_RATE_MAX, step: PLAYBACK_RATE_STEP, value: 1,
+});
 Object.assign(elements.smoothness, {
     min: KEY_FIT_SMOOTHNESS_MIN, max: KEY_FIT_SMOOTHNESS_MAX, step: KEY_FIT_SMOOTHNESS_STEP,
     value: KEY_FIT_SMOOTHNESS_DEFAULT,
@@ -371,9 +366,10 @@ function hideOtherKeys() {
     self.bootstrap?.Dropdown.getInstance(elements.otherKeysButton)?.hide();
 }
 
-/** The player's speed is the speed menu's; each new recording starts at 1\u00d7. */
+/** The player's speed is the slider's, shown beside it; each new recording starts at 1\u00d7. */
 function applyPlaybackRate() {
-    const rate = Number(elements.speed.value) || 1;
+    const rate = clamp(Number(elements.speed.value) || 1, PLAYBACK_RATE_MIN, PLAYBACK_RATE_MAX);
+    elements.speedValue.textContent = `${rate.toFixed(2)}\u00d7`;
     elements.audio.defaultPlaybackRate = rate;
     elements.audio.playbackRate = rate;
 }
@@ -436,7 +432,8 @@ elements.otherKeys.addEventListener('change', () => {
     updateOtherKeys();
     updateEnsemble();
 });
-elements.speed.addEventListener('change', applyPlaybackRate);
+elements.speed.addEventListener('input', applyPlaybackRate);
+applyPlaybackRate();
 // Like the keys, the smoothness only feeds the trackers.
 elements.smoothness.addEventListener('input', readSmoothness);
 elements.smoothness.addEventListener('change', updateEnsemble);

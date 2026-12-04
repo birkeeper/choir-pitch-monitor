@@ -183,6 +183,11 @@ export const SPREAD_RED = 50;
 // untouched axis. A narrower rim allows a higher magnification at the focus (about 7 at 0.2).
 // D_max is the distance from the focus to the edge of the lens, so the lens stays inside the
 // recording and everything beyond it is untouched.
+// Playback speed of the player, set with a slider.
+export const PLAYBACK_RATE_MIN = 0.75;
+export const PLAYBACK_RATE_MAX = 1.5;
+export const PLAYBACK_RATE_STEP = 0.05;
+
 export const FISHEYE_D_MAX = 60;            // s, D_max
 export const FISHEYE_DEMAGNIFICATION_WIDTH = 0.28;   // fraction of D_max, between 0 and 1
 export const FISHEYE_MAGNIFICATION_MAX = 5;         // the slider runs from 1 to this, in steps of 0.1
