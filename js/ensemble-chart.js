@@ -14,7 +14,7 @@ import {
 // thicken where the axis is stretched and thin where it is squeezed, but never below MIN_LINE_WIDTH
 // so the squeezed parts stay visible. Without zoom the magnification is 1 everywhere.
 const LINE_WIDTH = 2;
-const MIN_LINE_WIDTH = 1;
+const MIN_LINE_WIDTH = LINE_WIDTH;
 
 const PANELS = [
     { key: 'keyDrift', title: 'drift (cents)', yellow: DRIFT_YELLOW, red: DRIFT_RED,

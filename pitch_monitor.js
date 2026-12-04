@@ -16,7 +16,7 @@ import { PitchChart } from './js/pitch-chart.js';
 import { buildPitchData } from './js/pitch-data.js';
 import {
     SAMPLE_RATE, FRAME_RATE, CENTS_PER_BIN, N_BINS, REFERENCE_A4,
-    DEFAULT_THRESHOLD, DEFAULT_REFINE, FISHEYE_DISTORTION_MAX,
+    DEFAULT_THRESHOLD, DEFAULT_REFINE, FISHEYE_MAGNIFICATION_MAX,
     KEY_FIT_SMOOTHNESS_MIN, KEY_FIT_SMOOTHNESS_MAX, KEY_FIT_SMOOTHNESS_STEP,
     KEY_FIT_SMOOTHNESS_DEFAULT,
 } from './constants.js';
@@ -369,11 +369,11 @@ readSmoothness();
 // the right key.
 elements.key.addEventListener('click', foldKey);
 
-elements.zoom.max = FISHEYE_DISTORTION_MAX;
+elements.zoom.max = FISHEYE_MAGNIFICATION_MAX;
 function applyZoom() {
-    const distortion = clamp(Number(elements.zoom.value) || 0, 0, FISHEYE_DISTORTION_MAX);
-    elements.zoomValue.textContent = `d ${distortion.toFixed(1)}`;
-    axis.setZoom(distortion);
+    const magnification = clamp(Number(elements.zoom.value) || 1, 1, FISHEYE_MAGNIFICATION_MAX);
+    elements.zoomValue.textContent = `${magnification.toFixed(1)}\u00d7`;
+    axis.setZoom(magnification);
 }
 elements.zoom.addEventListener('input', applyZoom);
 applyZoom();

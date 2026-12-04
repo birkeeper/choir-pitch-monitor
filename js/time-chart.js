@@ -143,7 +143,7 @@ export class TimeChart {
         });
         canvas.addEventListener('pointerleave', () => axis.setCursor(null));
         canvas.addEventListener('click', (event) => {
-            if (axis.duration > 0) { onSeek(this.#timeAt(event.offsetX)); }
+            if (axis.duration > 0) { onSeek(this.#timeShownAt(event.offsetX)); }
         });
     }
 
@@ -192,6 +192,14 @@ export class TimeChart {
         return this.#axis.timeAtFraction((x - MARGIN.left) / this.plotWidth);
     }
 
+    /**
+     * The time drawn at a pixel, undoing the fisheye as last rendered. Differs from `#timeAt` when
+     * the focus is not the time under the pointer, e.g. a tap, which leaves no hover cursor.
+     */
+    #timeShownAt(x) {
+        return this.#axis.unmap(this.#timeAt(x), this.#focus);
+    }
+
     #resize() {
         const box = this.#canvas.getBoundingClientRect();
         this.#ratio = window.devicePixelRatio || 1;
@@ -207,7 +215,7 @@ export class TimeChart {
     #onAxisChange() {
         const axis = this.#axis;
         // The fisheye follows its focus: render the panels again once it has moved half a pixel.
-        const moved = axis.zoom > 0 && axis.duration > 0 && this.plotWidth > 0
+        const moved = axis.zoom > 1 && axis.duration > 0 && this.plotWidth > 0
             && Math.abs(axis.focus - this.#focus) * this.plotWidth / axis.duration >= 0.5;
         if (moved || axis.zoom !== this.#zoom || axis.duration !== this.#duration) {
             this.#render();

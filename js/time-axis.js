@@ -5,15 +5,17 @@
 // Playhead and cursor are held at frame resolution: whatever time they are given is moved to the
 // nearest analysis frame, the finest step the data has.
 
-import { FRAME_DURATION, FISHEYE_D_MAX } from '../constants.js';
+import { FRAME_DURATION, FISHEYE_D_MAX, FISHEYE_DEMAGNIFICATION_WIDTH } from '../constants.js';
+import { fisheye } from './fisheye.js';
 
 export class TimeAxis {
     #duration = 0;       // s
     #frames = 0;
-    #zoom = 0;           // fisheye distortion d
+    #zoom = 1;           // fisheye magnification at the focus; 1 is a linear axis
     #playhead = 0;       // s, on the frame grid
     #cursor = null;      // s, on the frame grid; null while the pointer is not over a chart
     #listeners = [];
+    #lens = new fisheye(FISHEYE_D_MAX, 0, FISHEYE_DEMAGNIFICATION_WIDTH, 'continuous');
 
     get duration() { return this.#duration; }
     get frames() { return this.#frames; }
@@ -37,16 +39,18 @@ export class TimeAxis {
     /** A new recording (or none, with 0 frames). */
     setRecording(duration, frames) {
         this.#duration = duration;
+        this.#lens.rangeX([0, duration]);
         this.#frames = frames;
         this.#playhead = 0;
         this.#cursor = null;
         this.#notify();
     }
 
-    /** Fisheye distortion d; 0 is a linear axis. */
-    setZoom(distortion) {
-        if (distortion === this.#zoom) { return; }
-        this.#zoom = distortion;
+    /** Fisheye magnification at the focus; 1 is a linear axis. */
+    setZoom(magnification) {
+        if (magnification === this.#zoom) { return; }
+        this.#zoom = magnification;
+        this.#lens.focusMagnification(magnification);
         this.#notify();
     }
 
@@ -85,29 +89,39 @@ export class TimeAxis {
         return Math.min(FISHEYE_D_MAX, delta >= 0 ? this.#duration - focus : focus);
     }
 
+    /** The normalised distance from the focus, or null if the lens leaves the time alone (no zoom, or outside it). */
+    #lensDistance(seconds, focus) {
+        const delta = seconds - focus;
+        const reach = this.#reach(delta, focus);
+        if (this.#zoom <= 1 || reach <= 0 || Math.abs(delta) >= reach) { return null; }
+        return Math.abs(delta) / reach;
+    }
+
     /**
-     * Where the fisheye puts a time, as a time on the linear axis: Sarkar & Brown's
-     * G(x) = (d + 1) x / (d x + 1) on the distance from the focus, scaled by the lens reach. The
-     * focus and the lens edges stay where they are, so the lens blends into the rest of the axis.
+     * Where the fisheye puts a time, as a time on the linear axis (see fisheye.js). The focus and the
+     * lens edges stay where they are, and the slope is 1 at the edges, so the lens blends into the
+     * rest of the axis without a kink.
      *
      * @param {number} seconds
      * @param {number} focus the focus the chart was last drawn with
      */
     map(seconds, focus) {
-        const d = this.#zoom;
-        const delta = seconds - focus;
-        const reach = this.#reach(delta, focus);
-        if (d <= 0 || reach <= 0 || Math.abs(delta) >= reach) { return seconds; }
-        const x = Math.abs(delta) / reach;
-        return focus + Math.sign(delta) * ((d + 1) * x / (d * x + 1)) * reach;
+        if (this.#lensDistance(seconds, focus) === null) { return seconds; }
+        this.#lens.focus(focus);
+        return this.#lens.fisheye(seconds);
     }
 
-    /** G'(x) = (d + 1) / (d x + 1)^2: how much the fisheye stretches the axis at a time. */
+    /** The inverse of `map`: the time that the fisheye puts at `mapped` on the linear axis. */
+    unmap(mapped, focus) {
+        // The lens edges stay in place, so the same distance test works on the mapped time.
+        if (this.#lensDistance(mapped, focus) === null) { return mapped; }
+        this.#lens.focus(focus);
+        return this.#lens.fisheyeInverse(mapped);
+    }
+
+    /** How much the fisheye stretches the axis at a time (the slope of `map`). 1 outside the lens. */
     magnification(seconds, focus) {
-        const d = this.#zoom;
-        const delta = seconds - focus;
-        const reach = this.#reach(delta, focus);
-        if (d <= 0 || reach <= 0 || Math.abs(delta) >= reach) { return 1; }
-        return (d + 1) / (d * Math.abs(delta) / reach + 1) ** 2;
+        const x = this.#lensDistance(seconds, focus);
+        return x === null ? 1 : this.#lens.fisheyeDerivative(x);
     }
 }
