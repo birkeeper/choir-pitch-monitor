@@ -49,13 +49,43 @@ audio {
     font-variant-numeric: tabular-nums;
 }
 
-/* The other keys: a list several can be selected in, aligned with its label's top line. */
-.setting select[multiple] {
-    vertical-align: top;
-}
-
 .setting select:disabled {
     opacity: 0.45;
+}
+
+/* The other keys: a button that unfolds a menu of check boxes, styled like the key menu beside it. */
+.key-menu-button {
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    border: 1px solid var(--bs-border-color);
+    border-radius: 4px;
+    padding: 1px 4px;
+    min-width: 6rem;
+    text-align: left;
+}
+
+.key-menu-button:disabled {
+    opacity: 0.45;
+}
+
+.key-menu {
+    --bs-dropdown-min-width: 8rem;
+    --bs-dropdown-padding-y: 0.25rem;
+    max-height: none;
+}
+
+.key-menu .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-top: 0.1rem;
+    padding-bottom: 0.1rem;
+    cursor: pointer;
+}
+
+.key-menu .dropdown-item:has(input:disabled) {
+    opacity: 0.45;
+    cursor: default;
 }
 
 .readout {

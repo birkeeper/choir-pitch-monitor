@@ -44,7 +44,12 @@
             </div>
             <span id="progressLabel" class="flex-grow-0 flex-shrink-0 mx-2 text-nowrap">idle</span>
         </div>
-        <audio id="audioElement" controls class="mx-2 mb-2 w-auto d-none"></audio>
+        <div id="player" class="d-flex flex-row flex-wrap align-items-center mx-2 mb-2 d-none">
+            <audio id="audioElement" controls controlsList="noplaybackrate" class="w-auto me-3"></audio>
+            <label class="setting mb-0">speed
+                <select id="speed"></select>
+            </label>
+        </div>
     </div>
 
     <!-- Ensemble drift and spread. Both follow the playhead, and both are causal: the value shown at
@@ -57,9 +62,11 @@
             <label class="setting ms-2">starting key
                 <select id="key"></select>
             </label>
-            <label class="setting ms-2" title="The keys the song changes to. Ctrl- or shift-click to select several; ctrl-click to deselect.">other keys
-                <select id="otherKeys" multiple size="4"></select>
-            </label>
+            <div class="setting ms-2 dropdown" title="The keys the song changes to; tick as many as needed">other keys
+                <button id="otherKeysButton" type="button" class="key-menu-button dropdown-toggle"
+                        data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">none</button>
+                <div id="otherKeys" class="dropdown-menu key-menu"></div>
+            </div>
             <label class="setting ms-2" title="The window of the drift and spread: shorter shows quicker changes, longer is steadier">smoothness
                 <input type="range" id="smoothness" class="align-middle">
                 <span id="smoothnessValue"></span>

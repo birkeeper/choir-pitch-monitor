@@ -60,14 +60,10 @@ export class PitchChart extends TimeChart {
         const top = this.panelTop(0);
         const bottom = top + this.panelHeight;
 
-        context.fillStyle = COLORS.text;
-        context.textAlign = 'left';
-        context.textBaseline = 'bottom';
-        context.fillText('pitch of tracked samples', left, top - 4);
-
         // A label (and line) every `step` semitones, the smallest that leaves the labels room.
         const perSemitone = this.panelHeight / (this.#high - this.#low);
         const step = [1, 2, 3, 6, 12].find((s) => s * perSemitone >= MIN_LABEL_SPACING) ?? 12;
+        context.fillStyle = COLORS.text;
         context.textAlign = 'right';
         context.textBaseline = 'middle';
         for (let midi = Math.ceil(this.#low / step) * step; midi <= this.#high; midi += step) {

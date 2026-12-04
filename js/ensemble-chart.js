@@ -24,7 +24,8 @@ const PANELS = [
 ];
 
 export class EnsembleChart extends TimeChart {
-    // { time, keyDrift, spread } parallel arrays, one entry per key fit
+    // { time, keyDrift, spread, keyName, multiKey } the first four parallel arrays, one entry per key
+    // fit; multiKey tells whether other keys were given, which is when the key is worth showing
     #data = null;
 
     /**
@@ -113,7 +114,8 @@ export class EnsembleChart extends TimeChart {
         const index = latestIndex(this.#data.time, time + 1e-9);
         const drift = index >= 0 ? this.#data.keyDrift[index] : NaN;
         const spread = index >= 0 ? this.#data.spread[index] : NaN;
+        const key = this.#data.multiKey && index >= 0 ? `  key ${this.#data.keyName[index]}` : '';
         return [`${formatTimeFine(time)}  drift ${formatCents(drift, true)}`
-            + `  spread ${formatCents(spread, false)}`];
+            + `  spread ${formatCents(spread, false)}${key}`];
     }
 }

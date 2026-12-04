@@ -21,6 +21,8 @@ import {
     KEY_FIT_SMOOTHNESS_DEFAULT,
 } from './constants.js';
 
+const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5];
+
 // Set by version.js, which the page loads before this module; it also names the service worker's cache.
 const VERSION = self.APP_VERSION;
 
@@ -33,9 +35,12 @@ const elements = {
     message: document.getElementById('message'),
     progressBar: document.getElementById('progressBar'),
     progressLabel: document.getElementById('progressLabel'),
+    player: document.getElementById('player'),
     audio: document.getElementById('audioElement'),
+    speed: document.getElementById('speed'),
     key: document.getElementById('key'),
     otherKeys: document.getElementById('otherKeys'),
+    otherKeysButton: document.getElementById('otherKeysButton'),
     smoothness: document.getElementById('smoothness'),
     smoothnessValue: document.getElementById('smoothnessValue'),
     zoom: document.getElementById('zoom'),
@@ -58,14 +63,29 @@ for (const key of KEY_SIGNATURES) {
     elements.key.appendChild(option);
 }
 elements.key.value = 'none';
+// The other keys are a menu of check boxes, so that any number can be ticked.
+const otherKeyBoxes = [];
 for (const key of KEY_SIGNATURES) {
     if (key === 'none') { continue; }
-    const option = document.createElement('option');
-    option.value = key;
-    option.textContent = key;
-    elements.otherKeys.appendChild(option);
+    const item = document.createElement('label');
+    item.className = 'dropdown-item';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'form-check-input m-0';
+    box.value = key;
+    item.append(box, key);
+    elements.otherKeys.appendChild(item);
+    otherKeyBoxes.push(box);
 }
 updateOtherKeys();
+
+for (const rate of PLAYBACK_RATES) {
+    const option = document.createElement('option');
+    option.value = String(rate);
+    option.textContent = `${rate}\u00d7`;
+    elements.speed.appendChild(option);
+}
+elements.speed.value = '1';
 Object.assign(elements.smoothness, {
     min: KEY_FIT_SMOOTHNESS_MIN, max: KEY_FIT_SMOOTHNESS_MAX, step: KEY_FIT_SMOOTHNESS_STEP,
     value: KEY_FIT_SMOOTHNESS_DEFAULT,
@@ -84,6 +104,8 @@ const pitchChart = new PitchChart(elements.pitchChart, elements.pitchTooltip, ax
 let session = null;
 let worker = null;
 let analysing = false;
+let decoding = false;
+let cancelDecoding = false;
 
 function alertUser(message, variant = 'danger') {
     const wrapper = document.createElement('div');
@@ -98,6 +120,15 @@ function alertUser(message, variant = 'danger') {
     elements.alerts.appendChild(wrapper);
 }
 
+/**
+ * While a recording is being loaded (decoded and analysed) the Load button gives way to Cancel, in
+ * the same place; either way only one of the two is shown.
+ */
+function setLoading(loading) {
+    elements.inputLabel.classList.toggle('d-none', loading);
+    elements.cancel.classList.toggle('d-none', !loading);
+}
+
 function setProgress(fraction, label) {
     elements.progressBar.style.width = `${Math.round(100 * fraction)}%`;
     elements.progressLabel.textContent = label;
@@ -108,7 +139,7 @@ function ensureWorker() {
     worker = new Worker('./worker/analysis-worker.js', { type: 'module' });
     worker.onerror = (event) => {
         analysing = false;
-        elements.cancel.classList.add('d-none');
+        setLoading(false);
         alertUser(`Analysis worker failed to start: ${event.message}`);
     };
     return worker;
@@ -123,25 +154,39 @@ function setMessage(status) {
 }
 
 async function analyse(file) {
-    if (analysing) { return; }
+    if (analysing || decoding) { return; }
 
     if (session) {
         session.source.dispose();
         session = null;
     }
-    elements.audio.classList.add('d-none');
+    elements.player.classList.add('d-none');
     showRecording(null);
     askForKey();
 
     let source;
+    decoding = true;
+    cancelDecoding = false;
+    setLoading(true);
     try {
         setProgress(0, 'decoding');
         elements.message.textContent = 'Decoding...';
         source = await AudioSource.load(file);
     } catch (error) {
+        decoding = false;
+        setLoading(false);
         setProgress(0, 'idle');
         elements.message.textContent = 'Choose a FLAC, WAV or MP3 recording.';
-        alertUser(error.message);
+        if (!cancelDecoding) { alertUser(error.message); }
+        return;
+    }
+    decoding = false;
+    // Decoding cannot be interrupted, so a cancel made during it takes effect once it is done.
+    if (cancelDecoding) {
+        source.dispose();
+        setLoading(false);
+        setProgress(0, 'cancelled');
+        elements.message.textContent = 'Loading cancelled.';
         return;
     }
 
@@ -149,10 +194,11 @@ async function analyse(file) {
         + `${source.info.decodedChannels} channel(s) decoded to mono at ${SAMPLE_RATE} Hz`;
     setMessage('');
     elements.audio.src = source.objectUrl;
-    elements.audio.classList.remove('d-none');
+    elements.player.classList.remove('d-none');
+    elements.speed.value = '1';
+    applyPlaybackRate();
 
     analysing = true;
-    elements.cancel.classList.remove('d-none');
     const started = performance.now();
 
     const activeWorker = ensureWorker();
@@ -177,7 +223,7 @@ async function analyse(file) {
 
             case 'RESULT':
                 analysing = false;
-                elements.cancel.classList.add('d-none');
+                setLoading(false);
                 setProgress(1, 'done');
                 setMessage(`analysed on ${data.backend} in ${data.timing.total.toFixed(1)} s `
                     + `(${data.timing.realTimeFactor.toFixed(2)}x real-time)`);
@@ -200,7 +246,7 @@ async function analyse(file) {
 
             case 'CANCELLED':
                 analysing = false;
-                elements.cancel.classList.add('d-none');
+                setLoading(false);
                 setProgress(0, 'cancelled');
                 setMessage('analysis cancelled.');
                 source.dispose();
@@ -208,7 +254,7 @@ async function analyse(file) {
 
             case 'ERROR':
                 analysing = false;
-                elements.cancel.classList.add('d-none');
+                setLoading(false);
                 setProgress(0, 'failed');
                 setMessage('analysis failed.');
                 alertUser(`Analysis failed: ${data.message}`);
@@ -255,11 +301,13 @@ function updateEnsemble() {
     const { peaks, frames } = session;
     const key = elements.key.value;
     const keys = key === 'none' ? []
-        : [...elements.otherKeys.selectedOptions].map((option) => option.value);
+        : selectedOtherKeys();
     const result = trackEnsemble(peaks, frames, { key, keys, smoothness: readSmoothness() });
     session.ensemble = {
         time: result.time, keyDrift: result.keyDrift, spread: result.spread,
         keyName: result.keyName,
+        // The key is only worth showing beside the cursor when the song can change key.
+        multiKey: keys.length > 0,
     };
     session.pitches = buildPitchData(result.samples, session.ensemble, key, frames);
     ensembleChart.setData(session.ensemble);
@@ -277,14 +325,16 @@ function readSmoothness() {
 
 /**
  * Reset the keys -- starting key 'none', no other keys -- and show the starting-key menu unfolded,
- * so the right keys are picked for every new recording: the drift is measured against them. A native dropdown cannot be opened from script
- * without a fresh click (showPicker() is refused once the user's activation has expired), so the
- * menu is shown as an open list instead, and folds back once a key is chosen.
+ * so the right keys are picked for every new recording: the drift is measured against them. A native
+ * dropdown cannot be opened from script without a fresh click (showPicker() is refused once the
+ * user's activation has expired), so the menu is shown as an open list instead, and folds back once
+ * a key is chosen.
  */
 function askForKey() {
     elements.key.value = 'none';
-    for (const option of elements.otherKeys.options) { option.selected = false; }
+    for (const box of otherKeyBoxes) { box.checked = false; }
     updateOtherKeys();
+    hideOtherKeys();
     elements.key.size = KEY_SIGNATURES.length;
     elements.key.classList.add('choosing');
     elements.key.focus();
@@ -302,11 +352,30 @@ function foldKey() {
  */
 function updateOtherKeys() {
     const key = elements.key.value;
-    elements.otherKeys.disabled = key === 'none';
-    for (const option of elements.otherKeys.options) {
-        option.disabled = option.value === key;
-        if (option.disabled) { option.selected = false; }
+    elements.otherKeysButton.disabled = key === 'none';
+    for (const box of otherKeyBoxes) {
+        box.disabled = box.value === key;
+        if (box.disabled) { box.checked = false; }
     }
+    const keys = selectedOtherKeys();
+    elements.otherKeysButton.textContent = keys.length > 0 ? keys.join(', ') : 'none';
+    if (key === 'none') { hideOtherKeys(); }
+}
+
+function selectedOtherKeys() {
+    return otherKeyBoxes.filter((box) => box.checked).map((box) => box.value);
+}
+
+/** Fold the other keys' menu. */
+function hideOtherKeys() {
+    self.bootstrap?.Dropdown.getInstance(elements.otherKeysButton)?.hide();
+}
+
+/** The player's speed is the speed menu's; each new recording starts at 1\u00d7. */
+function applyPlaybackRate() {
+    const rate = Number(elements.speed.value) || 1;
+    elements.audio.defaultPlaybackRate = rate;
+    elements.audio.playbackRate = rate;
 }
 
 /**
@@ -351,6 +420,9 @@ elements.cancel.addEventListener('click', () => {
     if (analysing && worker) {
         worker.postMessage({ type: 'CANCEL' });
         elements.progressLabel.textContent = 'cancelling';
+    } else if (decoding) {
+        cancelDecoding = true;
+        elements.progressLabel.textContent = 'cancelling';
     }
 });
 
@@ -360,7 +432,11 @@ elements.key.addEventListener('change', () => {
     updateOtherKeys();
     updateEnsemble();
 });
-elements.otherKeys.addEventListener('change', updateEnsemble);
+elements.otherKeys.addEventListener('change', () => {
+    updateOtherKeys();
+    updateEnsemble();
+});
+elements.speed.addEventListener('change', applyPlaybackRate);
 // Like the keys, the smoothness only feeds the trackers.
 elements.smoothness.addEventListener('input', readSmoothness);
 elements.smoothness.addEventListener('change', updateEnsemble);

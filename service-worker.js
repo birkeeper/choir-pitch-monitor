@@ -20,6 +20,7 @@ const PRECACHE = [
     "./manifest.json",
     "./icons/pitchmonitor-icon.svg",
     "./js/audio-source.js",
+    "./js/fisheye.js",
     "./js/time-axis.js",
     "./js/time-chart.js",
     "./js/ensemble-chart.js",
