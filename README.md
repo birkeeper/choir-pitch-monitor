@@ -42,4 +42,4 @@ With thanks to:
 - [Bootstrap](https://getbootstrap.com/) - for the unified, responsive graphical interface across different devices
 
 ## License
-Copyright © 2026 Birkeeper. Licensed under the MIT License, see the [LICENSE](LICENSE) file. Some parts have a different license: the analysis model, the bundled TensorFlow.js and the clef in the logo are third-party or derived work. Please check [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Copyright © 2026 Birkeeper. Licensed under the MIT License, see the [LICENSE](LICENSE) file. Some parts have a different license: the analysis model and the bundled TensorFlow.js are third-party or derived work. Please check [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
