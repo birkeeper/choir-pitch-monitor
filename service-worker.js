@@ -74,7 +74,9 @@ self.addEventListener("fetch", (event) => {
     if (request.method !== "GET") { return; }
 
     event.respondWith((async () => {
-        const cached = await caches.match(request);
+        // Page loads ignore the query string, so pitch_monitor.html?DEBUG=true is served from the cached
+        // page, also offline. Other requests (scripts, model files) still match on their full URL.
+        const cached = await caches.match(request, { ignoreSearch: request.mode === "navigate" });
         if (cached) { return cached; }
 
         try {

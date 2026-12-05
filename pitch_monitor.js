@@ -148,10 +148,36 @@ function ensureWorker() {
 
 // Inference is the only stage; the model computes its own CQT internally.
 
-/** The line next to the Load button: what is loaded, and what is happening to it. */
-let loadedInfo = '';
-function setMessage(status) {
-    elements.message.textContent = status ? `${loadedInfo} - ${status}` : loadedInfo;
+/** The line next to the Load button: the name of the loaded recording, and nothing else. */
+const HINT = 'Choose a FLAC, WAV or MP3 recording.';
+function setMessage(text) {
+    elements.message.textContent = text;
+}
+
+// Debug information is only shown when the page is opened with ?DEBUG=true.
+const DEBUG = new URLSearchParams(window.location.search).get('DEBUG') === 'true';
+const debugLines = [];
+
+/** Add a line to the debug info panel, creating the panel at the top of the page on first use. */
+function debugInfo(text) {
+    if (!DEBUG) { return; }
+    debugLines.push(`DEBUG - ${text}`);
+    let panel = document.getElementById('debugPanel');
+    if (!panel) {
+        panel = document.createElement('div');
+        panel.id = 'debugPanel';
+        panel.className = 'alert alert-info py-2 mb-0';
+        panel.setAttribute('role', 'status');
+        panel.style.whiteSpace = 'pre-line';
+        elements.alerts.appendChild(panel);
+    }
+    panel.textContent = debugLines.join('\n');
+}
+
+/** Start the panel afresh for a new recording. */
+function clearDebugInfo() {
+    debugLines.length = 0;
+    document.getElementById('debugPanel')?.remove();
 }
 
 async function analyse(file) {
@@ -164,6 +190,7 @@ async function analyse(file) {
     elements.player.classList.add('d-none');
     showRecording(null);
     askForKey();
+    clearDebugInfo();
 
     let source;
     decoding = true;
@@ -171,13 +198,14 @@ async function analyse(file) {
     setLoading(true);
     try {
         setProgress(0, 'decoding');
-        elements.message.textContent = 'Decoding...';
+        setMessage('');
+        debugInfo('decoding...');
         source = await AudioSource.load(file);
     } catch (error) {
         decoding = false;
         setLoading(false);
         setProgress(0, 'idle');
-        elements.message.textContent = 'Choose a FLAC, WAV or MP3 recording.';
+        setMessage(HINT);
         if (!cancelDecoding) { alertUser(error.message); }
         return;
     }
@@ -187,13 +215,14 @@ async function analyse(file) {
         source.dispose();
         setLoading(false);
         setProgress(0, 'cancelled');
-        elements.message.textContent = 'Loading cancelled.';
+        setMessage(HINT);
+        debugInfo('loading cancelled');
         return;
     }
 
-    loadedInfo = `${source.info.name} - ${formatDuration(source.duration)}, `
-        + `${source.info.decodedChannels} channel(s) decoded to mono at ${SAMPLE_RATE} Hz`;
-    setMessage('');
+    setMessage(source.info.name);
+    debugInfo(`${source.info.name} - ${formatDuration(source.duration)}, `
+        + `${source.info.decodedChannels} channel(s) decoded to mono at ${SAMPLE_RATE} Hz`);
     elements.audio.src = source.objectUrl;
     elements.player.classList.remove('d-none');
     elements.speed.value = '1';
@@ -208,11 +237,11 @@ async function analyse(file) {
         switch (data.type) {
             case 'STATUS':
                 setProgress(0, 'loading model');
-                setMessage(data.message);
+                debugInfo(data.message);
                 break;
 
             case 'READY':
-                setMessage(`analysing on ${data.backend}...`);
+                debugInfo(`analysing on ${data.backend}...`);
                 break;
 
             case 'PROGRESS': {
@@ -226,7 +255,7 @@ async function analyse(file) {
                 analysing = false;
                 setLoading(false);
                 setProgress(1, 'done');
-                setMessage(`analysed on ${data.backend} in ${data.timing.total.toFixed(1)} s `
+                debugInfo(`analysed on ${data.backend} in ${data.timing.total.toFixed(1)} s `
                     + `(${data.timing.realTimeFactor.toFixed(2)}x real-time)`);
                 session = {
                     source,
@@ -249,7 +278,8 @@ async function analyse(file) {
                 analysing = false;
                 setLoading(false);
                 setProgress(0, 'cancelled');
-                setMessage('analysis cancelled.');
+                setMessage(HINT);
+                debugInfo('analysis cancelled');
                 source.dispose();
                 break;
 
@@ -257,7 +287,7 @@ async function analyse(file) {
                 analysing = false;
                 setLoading(false);
                 setProgress(0, 'failed');
-                setMessage('analysis failed.');
+                debugInfo('analysis failed');
                 alertUser(`Analysis failed: ${data.message}`);
                 console.error(data.stack);
                 break;
