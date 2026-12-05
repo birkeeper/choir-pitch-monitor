@@ -30,8 +30,9 @@
 }
 
 /* The load bar: the fill in the text colour on a subtle track, so it stays monochrome like the logo
-   and the slider thumbs. */
-.progress {
+   and the slider thumbs. pitch_monitor.css is linked before Bootstrap's, so a plain `.progress`
+   rule would lose to Bootstrap's own variables; the attribute selector makes this one win. */
+.progress[role="progressbar"] {
     --bs-progress-bg: var(--bs-light-bg-subtle);
     --bs-progress-bar-bg: var(--bs-body-color);
 }
