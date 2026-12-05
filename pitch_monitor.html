@@ -34,7 +34,8 @@
         <div class="d-flex flex-row align-items-center mt-2 w-100">
             <input type="file" id="audio_input" accept=".flac,.wav,.mp3,audio/*" class="d-none">
             <label id="audio_input-label" for="audio_input"
-                   class="button-label flex-grow-0 flex-shrink-0 align-items-center ms-2">Load recording</label>
+                   class="button-label flex-grow-0 flex-shrink-0 align-items-center ms-2"
+                   title="Load recording" aria-label="Load recording"></label>
             <button id="cancel" class="button-label flex-grow-0 flex-shrink-0 ms-2 d-none">Cancel</button>
             <div id="message" class="flex-grow-1 mx-2">Choose a FLAC, WAV or MP3 recording.</div>
         </div>
@@ -44,10 +45,10 @@
             </div>
             <span id="progressLabel" class="flex-grow-0 flex-shrink-0 mx-2 text-nowrap">idle</span>
         </div>
-        <div id="player" class="d-flex flex-row align-items-center mb-2 w-100">
-            <audio id="audioElement" controls controlsList="noplaybackrate" class="w-100"></audio>
+        <div id="player" class="d-flex flex-row align-items-center mb-2 mx-2 w-100">
+            <audio id="audioElement" controls controlsList="noplaybackrate nodownload" class="w-100"></audio>
         </div>
-        <div class="d-flex flex-row align-items-center mb-2 lex-shrink-1 flex-grow-0">
+        <div class="d-flex flex-row align-items-center mb-2 lex-shrink-1 flex-grow-0 mx-2">
             <div class="d-flex flex-row align-items-center flex-shrink-1 flex-grow-0" title="Playback speed">
                 <input type="range" id="speed" class="form-range flex-grow-0 flex-shrink-1" aria-label="Playback speed">
                 <span id="speedValue" class="flex-grow-0 flex-shrink-0 mx-2"></span>

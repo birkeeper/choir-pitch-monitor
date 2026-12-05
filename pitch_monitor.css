@@ -11,6 +11,12 @@
     color: var(--bs-body-color);
 }
 
+/* The icon-only file button, padded evenly like the one in the choir practice app. The Cancel button
+   keeps the wider padding that suits its text. */
+#audio_input-label {
+    padding: 4px;
+}
+
 .button-label:disabled {
     cursor: default;
     opacity: 0.45;
@@ -21,6 +27,13 @@
 .setting {
     white-space: nowrap;
     margin-bottom: 0.25rem;
+}
+
+/* The load bar: the fill in the text colour on a subtle track, so it stays monochrome like the logo
+   and the slider thumbs. */
+.progress {
+    --bs-progress-bg: var(--bs-light-bg-subtle);
+    --bs-progress-bar-bg: var(--bs-body-color);
 }
 
 #progressLabel {

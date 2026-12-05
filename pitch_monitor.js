@@ -6,6 +6,7 @@
 // exactly the numbers a live run would have shown at each moment.
 
 import { AudioSource } from './js/audio-source.js';
+import { getFileOpenSvg } from './js/icons.js';
 import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
 import { trackEnsemble } from './worker/ensemble-pipeline.js';
@@ -52,6 +53,8 @@ const elements = {
     pitchChart: document.getElementById('pitchChart'),
     pitchTooltip: document.getElementById('pitchTooltip'),
 };
+
+elements.inputLabel.innerHTML = getFileOpenSvg(24);
 
 elements.version.textContent = VERSION;
 

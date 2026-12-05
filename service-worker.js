@@ -10,8 +10,9 @@ const CACHE_NAME = `choir-pitch-monitor-${self.APP_VERSION}`;
 
 // Everything needed to run offline. The model assets are listed explicitly because a cold start
 // without them fails in a confusing way (the worker loads, then cannot fetch its weights).
+// "./" is deliberately absent: the app has no index.html, so the site root is a 404 on GitHub Pages
+// and one failing URL makes cache.addAll() reject the whole install.
 const PRECACHE = [
-    "./",
     "./pitch_monitor.html",
     "./pitch_monitor.css",
     "./pitch_monitor.js",
@@ -20,6 +21,7 @@ const PRECACHE = [
     "./manifest.json",
     "./icons/pitchmonitor-icon.svg",
     "./js/audio-source.js",
+    "./js/icons.js",
     "./js/fisheye.js",
     "./js/time-axis.js",
     "./js/time-chart.js",
