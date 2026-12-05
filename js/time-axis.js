@@ -14,6 +14,7 @@ export class TimeAxis {
     #zoom = 1;           // fisheye magnification at the focus; 1 is a linear axis
     #playhead = 0;       // s, on the frame grid
     #cursor = null;      // s, on the frame grid; null while the pointer is not over a chart
+    #holdTimer = null;   // pending release of a cursor left behind by a lifted finger
     #listeners = [];
     #lens = new fisheye(FISHEYE_D_MAX, 0, FISHEYE_DEMAGNIFICATION_WIDTH, 'continuous');
 
@@ -63,10 +64,37 @@ export class TimeAxis {
 
     /** @param {number|null} seconds null when the pointer leaves */
     setCursor(seconds) {
+        this.#cancelHold();
         const snapped = seconds === null || this.#frames === 0 ? null : this.snap(seconds);
         if (snapped === this.#cursor) { return; }
         this.#cursor = snapped;
         this.#notify();
+    }
+
+    /**
+     * Keep the cursor for `ms` more, then remove it. For a finger that has been lifted: the cursor
+     * stays long enough to read, but does not hold the fisheye away from the playhead for good.
+     * Any `setCursor` (a new touch, the mouse) cancels the release.
+     */
+    releaseCursorAfter(ms) {
+        this.#cancelHold();
+        if (this.#cursor === null) { return; }
+        this.#holdTimer = setTimeout(() => {
+            this.#holdTimer = null;
+            this.setCursor(null);
+        }, ms);
+    }
+
+    /** Remove a cursor that is only being held after a touch; leaves a live (hovering) one alone. */
+    clearHeldCursor() {
+        if (this.#holdTimer === null) { return; }
+        this.setCursor(null);
+    }
+
+    #cancelHold() {
+        if (this.#holdTimer === null) { return; }
+        clearTimeout(this.#holdTimer);
+        this.#holdTimer = null;
     }
 
     /** The time of the nearest frame. */

@@ -147,6 +147,8 @@ audio {
     width: 100%;
     height: 100%;
     cursor: crosshair;
+    /* Horizontal drags move the cursor; vertical ones still scroll the page. */
+    touch-action: pan-y;
 }
 
 .chart-tooltip {

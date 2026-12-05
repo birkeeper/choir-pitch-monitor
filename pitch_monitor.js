@@ -488,6 +488,8 @@ elements.zoom.addEventListener('input', applyZoom);
 applyZoom();
 
 elements.audio.addEventListener('play', followPlayback);
+// A cursor left behind by a finger would hold the zoom away from the playhead.
+elements.audio.addEventListener('play', () => axis.clearHeldCursor());
 for (const type of ['timeupdate', 'seeked', 'loadedmetadata']) {
     elements.audio.addEventListener(type, showPlayhead);
 }

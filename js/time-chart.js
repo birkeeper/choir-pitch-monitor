@@ -108,11 +108,15 @@ function niceTimeStep(duration, width) {
     return 1200;
 }
 
+const TAP_SLOP = 8;                // px a finger may move and still count as a tap
+const TOUCH_CURSOR_HOLD_MS = 3000; // how long the cursor stays after a finger is lifted
+
 export class TimeChart {
     #canvas;
     #tooltip;
     #axis;
     #panelCount;
+    #lastPointerType = 'mouse'; // of the latest pointerdown: decides whether a click is a touch
     #background = document.createElement('canvas');
     #width = 0;
     #height = 0;
@@ -137,14 +141,46 @@ export class TimeChart {
 
         new ResizeObserver(() => this.#resize()).observe(canvas);
         axis.subscribe(() => this.#onAxisChange());
+        const inside = (x) => x >= MARGIN.left && x <= MARGIN.left + this.plotWidth;
+
+        // Mouse and pen: the cursor is where the pointer hovers; a click seeks.
         canvas.addEventListener('pointermove', (event) => {
-            const inside = event.offsetX >= MARGIN.left && event.offsetX <= MARGIN.left + this.plotWidth;
-            axis.setCursor(inside && axis.duration > 0 ? this.#timeAt(event.offsetX) : null);
+            if (event.pointerType === 'touch') { return; }
+            axis.setCursor(inside(event.offsetX) && axis.duration > 0 ? this.#timeAt(event.offsetX) : null);
         });
-        canvas.addEventListener('pointerleave', () => axis.setCursor(null));
+        canvas.addEventListener('pointerleave', (event) => {
+            if (event.pointerType !== 'touch') { axis.setCursor(null); }
+        });
         canvas.addEventListener('click', (event) => {
+            // A touch is handled by the pointer events below, which tell a tap from a drag.
+            if (this.#lastPointerType === 'touch') { return; }
             if (axis.duration > 0) { onSeek(this.#timeShownAt(event.offsetX)); }
         });
+
+        // Touch: a drag along the chart moves the cursor (scrubbing); a tap seeks. When the finger is
+        // lifted the cursor stays a moment, so that the tooltip can be read.
+        let touch = null; // {id, x, moved} while a finger is down
+        canvas.addEventListener('pointerdown', (event) => {
+            this.#lastPointerType = event.pointerType;
+            if (event.pointerType !== 'touch' || axis.duration <= 0) { return; }
+            touch = { id: event.pointerId, x: event.offsetX, moved: false };
+            canvas.setPointerCapture(event.pointerId);
+            if (inside(event.offsetX)) { axis.setCursor(this.#timeAt(event.offsetX)); }
+        });
+        canvas.addEventListener('pointermove', (event) => {
+            if (event.pointerType !== 'touch' || touch?.id !== event.pointerId) { return; }
+            if (Math.abs(event.offsetX - touch.x) > TAP_SLOP) { touch.moved = true; }
+            if (inside(event.offsetX)) { axis.setCursor(this.#timeAt(event.offsetX)); }
+        });
+        const lift = (event, cancelled) => {
+            if (event.pointerType !== 'touch' || touch?.id !== event.pointerId) { return; }
+            const tapped = !touch.moved && !cancelled && axis.cursor !== null;
+            touch = null;
+            if (tapped) { onSeek(axis.cursor); }
+            axis.releaseCursorAfter(TOUCH_CURSOR_HOLD_MS);
+        };
+        canvas.addEventListener('pointerup', (event) => lift(event, false));
+        canvas.addEventListener('pointercancel', (event) => lift(event, true));
     }
 
     // --- For the subclasses ---------------------------------------------------------------------
