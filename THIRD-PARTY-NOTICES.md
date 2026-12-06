@@ -10,6 +10,7 @@ licences below.
 | Multiple F0 estimation in vocal ensembles (Helena Cuesta) | the analysis model in [model/](model/) is distilled from her trained model | MIT License |
 | TensorFlow.js | bundled in [libraries/tfjs/tfjs.js](libraries/tfjs/tfjs.js) | Apache License 2.0 |
 | `long` and `seedrandom` | inlined in the TensorFlow.js bundle | Apache License 2.0 / MIT License |
+| libFLAC (Xiph.Org) through libflacjs (DFKI) | WebAssembly build in [libraries/libflac/](libraries/libflac/), encodes the FLAC download | BSD 3-clause (libFLAC) / MIT (libflacjs, see [its licence](libraries/libflac/LICENSE)) |
 | Bootstrap 5.3 | loaded from a CDN, not included in this repository | MIT License |
 
 ## The analysis model

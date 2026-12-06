@@ -77,6 +77,19 @@ const posted = [];
 globalThis.self = globalThis;
 globalThis.postMessage = (message) => posted.push(message);
 
+// The FLAC worker is a classic worker that importScripts the vendored libFLAC. Here importScripts
+// requires it, and node must read the .wasm itself (the library would otherwise fetch() a path).
+const here = new URL('.', import.meta.url);
+globalThis.location = { href: new URL('../worker/flac-worker.js', here).href };
+delete globalThis.fetch;
+globalThis.importScripts = (relative) => {
+    const path = new URL(relative, globalThis.location.href).pathname;
+    // While the library loads it must not see importScripts, or it takes node for a web worker.
+    const shim = globalThis.importScripts;
+    delete globalThis.importScripts;
+    try { globalThis.Flac = createRequire(import.meta.url)(path); } finally { globalThis.importScripts = shim; }
+};
+
 // --- run the two workers --------------------------------------------------------------------------
 
 await import('../worker/recorder-worker.js');

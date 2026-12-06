@@ -415,17 +415,19 @@ stored (30 minutes would be about 163 MB); only the peaks are, as for a loaded f
    - On stop: flush the worker, run a final `updateEnsemble()` so corrected fits replace the
      provisional ones, and build the `AudioSource`. `AudioSource.fromRecording` needs `objectUrl`,
      `info`, `duration` and `dispose()`; nothing outside `audio-source.js` uses `source.file`.
-8. **FLAC download.** Done without a library: `worker/flac-encoder.js` is a small encoder (fixed
-   predictors of order 0 to 4, Rice coding, stereo decorrelation) whose output libFLAC decodes bit for
-   bit (`tests/flac.test.mjs`). It gives files a few percent larger than the reference encoder, and
-   needs no WASM, no vendoring and no entry in `THIRD-PARTY-NOTICES.md`. `worker/flac-worker.js` reads
-   the WAV in blocks as a `File` (no lock, so playback can go on) and writes the FLAC to a second
-   OPFS file; the download is an `<a download>` of it. If the file size matters more later, libFLAC
-   can replace the encoder module without touching the rest.
+8. **FLAC download.** libFLAC (the reference encoder) as WebAssembly, vendored in
+   `libraries/libflac/` (from libflacjs; listed in `THIRD-PARTY-NOTICES.md`), at compression level 5 (level 8 gives files about 0.7% smaller but takes four times as long),
+   4096-frame blocks. A first, hand-written JavaScript encoder was dropped: libFLAC is about three
+   times faster (level 5 runs at about 190 times real time, so a 30 minute take takes about ten seconds) and a little
+   smaller, and its files are the ones every decoder is tested against. `worker/flac-worker.js` is a
+   classic worker (the library is loaded with `importScripts`). It reads the WAV in blocks as a `File`
+   (no lock, so playback can go on) and writes the FLAC to a second OPFS file; as a stream encoder
+   cannot go back, the minimum and maximum frame size and the MD5 are patched into the stream info
+   at the end. The download is an `<a download>` of that file.
 
 **Status (2026-12-06):** phases 2 to 8 and the UI of phase 7 are implemented. The files are
 `worker/resampler.js`, `worker/live-analyser.js`, `worker/recorder-worker.js`,
-`worker/flac-encoder.js`, `worker/flac-worker.js`, `js/capture-worklet.js`, `js/microphone.js`,
+`worker/flac-worker.js`, `js/capture-worklet.js`, `js/microphone.js`,
 `js/live-session.js`, `js/take-recorder.js`, `js/peak-store.js`, and the controls in
 `pitch_monitor.js`. Everything that can run in Node is tested (`tests/*.test.mjs`); what has not been
 run is the page itself, on real devices (phase 1 and section 10.5).

@@ -942,7 +942,7 @@ elements.inputDevice.addEventListener('change', () => {
 /** Convert the take's WAV file to FLAC (in a worker, in blocks). Returns the FLAC File. */
 function encodeFlac() {
     return new Promise((resolve, reject) => {
-        const encoder = new Worker('./worker/flac-worker.js', { type: 'module' });
+        const encoder = new Worker('./worker/flac-worker.js');
         encoder.onmessage = async (event) => {
             const data = event.data;
             if (data.type === 'PROGRESS') {
