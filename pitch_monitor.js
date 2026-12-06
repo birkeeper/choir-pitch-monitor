@@ -6,7 +6,7 @@
 // exactly the numbers a live run would have shown at each moment.
 
 import { AudioSource } from './js/audio-source.js';
-import { getFileOpenSvg } from './js/icons.js';
+import { getFileOpenSvg, getPlaySvg, getPauseSvg } from './js/icons.js';
 import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
 import { trackEnsemble } from './worker/ensemble-pipeline.js';
@@ -36,6 +36,11 @@ const elements = {
     progressLabel: document.getElementById('progressLabel'),
     player: document.getElementById('player'),
     audio: document.getElementById('audioElement'),
+    pause: document.getElementById('pause'),
+    pauseLabel: document.getElementById('pause-label'),
+    progress: document.getElementById('progress'),
+    currentTime: document.getElementById('currentTime'),
+    totalTime: document.getElementById('totalTime'),
     speed: document.getElementById('speed'),
     speedValue: document.getElementById('speedValue'),
     key: document.getElementById('key'),
@@ -54,7 +59,9 @@ const elements = {
     pitchTooltip: document.getElementById('pitchTooltip'),
 };
 
-elements.inputLabel.innerHTML = getFileOpenSvg(24);
+const ICON_SIZE_PX = 24;
+elements.inputLabel.innerHTML = getFileOpenSvg(ICON_SIZE_PX);
+elements.pauseLabel.innerHTML = getPlaySvg(ICON_SIZE_PX);
 
 elements.version.textContent = VERSION;
 
@@ -421,6 +428,36 @@ function showPlayhead() {
     elements.driftNow.textContent = formatCents(index >= 0 ? ensemble.keyDrift[index] : NaN, true);
     elements.spreadNow.textContent = formatCents(index >= 0 ? ensemble.spread[index] : NaN, false);
     elements.keyNow.textContent = index >= 0 ? ensemble.keyName[index] : '\u2013';
+    showTransport();
+}
+
+/** The position slider and times follow the audio, except while the slider is being dragged. */
+let draggingProgress = false;
+function showTransport() {
+    const duration = Number.isFinite(elements.audio.duration) ? elements.audio.duration : 0;
+    elements.progress.max = duration;
+    elements.totalTime.textContent = duration > 0 ? formatClock(duration) : '--:--';
+    if (draggingProgress) { return; }
+    const position = elements.audio.currentTime || 0;
+    elements.progress.value = position;
+    elements.currentTime.textContent = duration > 0 ? formatClock(position) : '--:--';
+}
+
+function formatClock(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const rest = Math.floor(seconds % 60);
+    return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
+function togglePlayback() {
+    if (elements.audio.paused) {
+        elements.audio.play().catch((error) => {
+            // A play() that was interrupted by a new load or a pause is not a failure.
+            if (error.name !== 'AbortError') { console.warn('playback failed:', error); }
+        });
+    } else {
+        elements.audio.pause();
+    }
 }
 
 /** Follow the playhead smoothly while playing; timeupdate alone fires only a few times a second. */
@@ -487,10 +524,29 @@ function applyZoom() {
 elements.zoom.addEventListener('input', applyZoom);
 applyZoom();
 
+elements.pause.addEventListener('click', togglePlayback);
+// The icon follows what the audio is doing, not the click, so it is right however playback starts or stops.
+elements.audio.addEventListener('play', () => { elements.pauseLabel.innerHTML = getPauseSvg(ICON_SIZE_PX); });
+for (const type of ['pause', 'ended', 'emptied']) {
+    elements.audio.addEventListener(type, () => { elements.pauseLabel.innerHTML = getPlaySvg(ICON_SIZE_PX); });
+}
+elements.audio.addEventListener('ended', () => {
+    elements.audio.currentTime = 0;
+    showPlayhead();
+});
+// Dragging only moves the readout; the audio seeks when the slider is released.
+elements.progress.addEventListener('input', () => {
+    draggingProgress = true;
+    elements.currentTime.textContent = formatClock(Number(elements.progress.value));
+});
+elements.progress.addEventListener('change', () => {
+    draggingProgress = false;
+    seek(Number(elements.progress.value));
+});
 elements.audio.addEventListener('play', followPlayback);
 // A cursor left behind by a finger would hold the zoom away from the playhead.
 elements.audio.addEventListener('play', () => axis.clearHeldCursor());
-for (const type of ['timeupdate', 'seeked', 'loadedmetadata']) {
+for (const type of ['timeupdate', 'seeked', 'loadedmetadata', 'durationchange']) {
     elements.audio.addEventListener(type, showPlayhead);
 }
 

@@ -13,7 +13,8 @@
 
 /* The icon-only file button, padded evenly like the one in the choir practice app. The Cancel button
    keeps the wider padding that suits its text. */
-#audio_input-label {
+#audio_input-label,
+#pause-label {
     padding: 4px;
 }
 

@@ -304,3 +304,132 @@ time_s,freq_hz,bin,salience,note,note_hz,cents,ensemble_drift_cents,in_band
 model output can always be recovered. A second, wide-format export is emitted alongside it —
 `time` followed by the frequencies sounding in that frame, tab-separated, one row per frame
 including empty ones — which reads directly as a dense time series.
+
+---
+
+## 10. Live recording and monitoring
+
+*Added 2026-12-06. Sections 1–9 describe the file-based app as first planned; this one is the plan
+for recording from a microphone while the analysis runs. Where it differs from earlier sections,
+this one wins: playback is a plain `<audio>` element (not a WebAudio graph), and the ensemble drift
+and pitch-track pipeline (`worker/ensemble-pipeline.js`) is what the charts show.*
+
+### 10.1 Requirements
+
+- Record from the microphone **at the rate the device records at**, mono or stereo, and keep that
+  rate (in the file header and in the UI).
+- Analyse the audio while it is recorded, with the same pipeline as a loaded file.
+- Play the recording back when stopped or paused, as with a loaded recording.
+- Download the recording as **FLAC** after it is stopped.
+- Takes of about **30 minutes**.
+- Chromium browsers, and Safari on macOS and iOS. The current app already works in Safari on iOS.
+
+### 10.2 Findings that shape the plan
+
+- **The model is fixed-window and cannot run per frame.** The graph's signature is
+  `[1, 43844, 1]` in and `[1, 172, 264]` out, with the CQT's `MirrorPad` and reshape constants baked
+  in for that size, and a frame is only reliable once 15 frames (0.17 s) of later audio exist. Live
+  analysis therefore runs the same 2 s windows as the file path, dispatched every `stride` frames;
+  the cost is 172 / stride times the minimum compute.
+- **Delay.** A frame appears about `stride wait + 0.17 s + T` after it was sung, where T is the
+  inference time of one window; the ensemble readouts add the smoothness window (0.5 to 2 s). About
+  1 s end to end is accepted. T is not known for the target devices: the only recorded figure
+  (§5, development laptop) is ambiguous, so it is measured first (phase 1).
+- **The trackers are already causal and frame by frame.** `PitchTracker` and `EnsembleTracker` are
+  driven by the loop in `trackEnsemble()`, and `extractFramePeaks()` already serves a single live
+  frame. What is file-only: the worker's single `ANALYSE` message, the fixed-size arrays of
+  `extractPeaks()`, `buildPitchData()` rebuilding from frame 0, and `TimeAxis.setRecording()` taking
+  a fixed duration.
+- **Memory.** Stereo float32 for 30 minutes at 48 kHz is about 691 MB, int16 about 346 MB, and a
+  playback `Blob` would copy it. The recording is therefore written to the **Origin Private File
+  System (OPFS)** and never held in memory. OPFS is the only store; there is no in-memory fallback.
+- **Rates.** The analysis needs 22050 Hz mono; the recording is kept at the device rate (44.1 kHz
+  is 2:1 to the analysis rate, 48 kHz is 320:147, 96 kHz is 640:147), so the resampler must handle
+  any ratio.
+
+### 10.3 Architecture
+
+```
+mic → AudioWorklet → main thread ─┬→ int16 blocks → OPFS writer worker → WAV file (device rate)
+                                  └→ float blocks → analysis worker
+                                        resample → 22050 Hz mono → model windows
+                                        → salience chunks → main thread
+                                        → peaks → PitchTracker → EnsembleTracker → charts
+```
+
+The main thread converts each float block to int16 for the writer, then transfers the float block to
+the analysis worker, so there is no extra copy and no float master of the take. Salience is not
+stored (30 minutes would be about 163 MB); only the peaks are, as for a loaded file.
+
+### 10.4 Phases
+
+1. **Spike on real devices** (Chrome, Mac Safari, iPhone).
+   - A small capture page: open the microphone from a button click and print `ctx.sampleRate` and
+     `getSettings()` (which of reported / from context / unverified applies per browser).
+   - Write blocks to OPFS through a worker's `createSyncAccessHandle()` for 30 minutes with the
+     screen set to auto-lock; check that `getFile()` shows the written data while the handle is
+     open, and note what an interruption does.
+   - Log the time per window (`execute` plus `output.data()`) in the existing app to get T on each
+     device. A device where T exceeds the stride only records, and analyses after stopping through
+     the file path.
+2. **Resampler** (`worker/resampler.js`): streaming windowed-sinc for any ratio, with the channel
+   average as the downmix (as in `audio-source.js`). Test against the offline `decodeAudioData`
+   result for the same WAV.
+3. **Live analysis in the worker.**
+   - Messages `LIVE_START {rate, channels}`, `LIVE_AUDIO`, `LIVE_STOP`, and `FRAMES {start, count,
+     salience}` replies; `ANALYSE` is unchanged.
+   - Refactor `SalienceModel.analyse` so the per-window step is callable. A pump loop emits frames
+     `[done, available - 15)` with the same windowing as the file path, over a ring buffer of about
+     3 s at 22050 Hz.
+   - Adaptive stride: dispatch as soon as a minimal stride is available; when inference falls
+     behind, chunks grow up to 142 frames, the file path's stride.
+   - `LIVE_STOP` flushes the tail with zero padding, as the file path does.
+4. **Recording storage.** One WAV file per take in OPFS, written by a worker: header first, int16
+   blocks appended, size fields patched at pause and stop. Playback uses `getFile()` and an object
+   URL for the `<audio>` element at pause and stop; resuming closes the URL and appends at the end
+   of the take. Delete the previous take when a new one starts, and a half-written file after a
+   crash. A write error stops the recording and is reported.
+5. **Incremental pipeline.** Turn the loop in `trackEnsemble()` into a class with `pushFrame()`, and
+   make `trackEnsemble()` a loop over it so `tests/ensemble-reference.mjs` still passes. Feed
+   `extractFramePeaks` per frame into growable arrays. Revised fits replace earlier ones by index,
+   as now. A key or smoothness change re-runs from the stored peaks; measure that cost at 30
+   minutes (about 155k frames).
+6. **Charts.** Rebuild `buildPitchData` at about 4 Hz and make it incremental only if profiling
+   shows a need. `axis.setRecording()` is called as the take grows, with the playhead at the live
+   edge. *Open:* whether the live view shows the whole take or a sliding window; the fisheye lens
+   assumes a fixed duration.
+7. **Recorder UI and session handling.**
+   - Record, pause, stop; playback after stop or pause; the `<audio>` element is disabled while
+     recording.
+   - `AudioContext` and `getUserMedia` are started inside the Record click, with echo cancellation,
+     noise suppression and AGC off. The recorded rate, channel count and the source of the rate are
+     shown in the info line.
+   - Input picker where `enumerateDevices` offers more than one; output picker through `setSinkId`,
+     feature-detected (absent in Safari).
+   - For long takes: request a screen wake lock, handle the context's `interrupted` state, and stop
+     the take if the sample rate changes (for example a headset connecting on iOS).
+   - On stop: flush the worker, run a final `updateEnsemble()` so corrected fits replace the
+     provisional ones, and build the `AudioSource`. `AudioSource.fromRecording` needs `objectUrl`,
+     `info`, `duration` and `dispose()`; nothing outside `audio-source.js` uses `source.file`.
+8. **FLAC download.** A WASM libFLAC encoder vendored through `build_libraries.sh` as a single
+   module, run in its own worker: it reads the OPFS WAV in blocks and writes the FLAC to a second
+   OPFS file, with the device rate in the header. Add it to `PRECACHE` in `service-worker.js` and to
+   `THIRD-PARTY-NOTICES.md`. Download with `<a download>`, and offer `navigator.share({files})`
+   where available, especially on iOS.
+
+### 10.5 Checks
+
+- **Equivalence:** record a take, save its WAV, load it through the normal file path, and compare
+  peaks and drift; they should agree apart from the edges.
+- **Platforms:** Chrome desktop, Mac Safari and iPhone, in a tab and installed as a PWA. For each: a
+  30-minute take, screen lock, a headset connecting mid-take, and playback after stopping.
+- **Regression:** the file path, `tests/ensemble-reference.mjs` and `tests/test-backend-parity.html`
+  still pass.
+
+### 10.6 Risks that remain
+
+1. T on the slowest target iPhone.
+2. Whether Safari reports the device sample rate; the resampler covers a missing value, but the
+   "recorded rate" label depends on it.
+3. OPFS behaviour on iOS while the model also runs.
+4. Cost of the ensemble re-run on a key change at 30 minutes.
