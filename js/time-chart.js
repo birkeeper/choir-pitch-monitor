@@ -100,8 +100,8 @@ export function notesNodes(notes) {
 }
 
 /** A round label spacing that leaves at least ~70 px between time labels. */
-function niceTimeStep(duration, width) {
-    const minimum = (70 / Math.max(width, 1)) * duration;
+function niceTimeStep(span, width) {
+    const minimum = (70 / Math.max(width, 1)) * span;
     for (const step of [1, 2, 5, 10, 15, 30, 60, 120, 300, 600]) {
         if (step >= minimum) { return step; }
     }
@@ -124,7 +124,9 @@ export class TimeChart {
     // What the offscreen canvas was last rendered with.
     #focus = 0;          // s, the fisheye focus
     #zoom = 0;
-    #duration = 0;
+    #duration = 0;       // s, the whole recording
+    #viewStart = 0;      // s, the window drawn
+    #span = 0;
 
     /**
      * @param {HTMLCanvasElement} canvas
@@ -146,7 +148,7 @@ export class TimeChart {
         // Mouse and pen: the cursor is where the pointer hovers; a click seeks.
         canvas.addEventListener('pointermove', (event) => {
             if (event.pointerType === 'touch') { return; }
-            axis.setCursor(inside(event.offsetX) && axis.duration > 0 ? this.#timeAt(event.offsetX) : null);
+            axis.setCursor(inside(event.offsetX) ? this.#cursorTime(event.offsetX) : null);
         });
         canvas.addEventListener('pointerleave', (event) => {
             if (event.pointerType !== 'touch') { axis.setCursor(null); }
@@ -154,7 +156,8 @@ export class TimeChart {
         canvas.addEventListener('click', (event) => {
             // A touch is handled by the pointer events below, which tell a tap from a drag.
             if (this.#lastPointerType === 'touch') { return; }
-            if (axis.duration > 0) { onSeek(this.#timeShownAt(event.offsetX)); }
+            const time = this.#timeShownAt(event.offsetX);
+            if (axis.duration > 0 && time <= axis.duration) { onSeek(time); }
         });
 
         // Touch: a drag along the chart moves the cursor (scrubbing); a tap seeks. When the finger is
@@ -165,12 +168,12 @@ export class TimeChart {
             if (event.pointerType !== 'touch' || axis.duration <= 0) { return; }
             touch = { id: event.pointerId, x: event.offsetX, moved: false };
             canvas.setPointerCapture(event.pointerId);
-            if (inside(event.offsetX)) { axis.setCursor(this.#timeAt(event.offsetX)); }
+            if (inside(event.offsetX)) { axis.setCursor(this.#cursorTime(event.offsetX)); }
         });
         canvas.addEventListener('pointermove', (event) => {
             if (event.pointerType !== 'touch' || touch?.id !== event.pointerId) { return; }
             if (Math.abs(event.offsetX - touch.x) > TAP_SLOP) { touch.moved = true; }
-            if (inside(event.offsetX)) { axis.setCursor(this.#timeAt(event.offsetX)); }
+            if (inside(event.offsetX)) { axis.setCursor(this.#cursorTime(event.offsetX)); }
         });
         const lift = (event, cancelled) => {
             if (event.pointerType !== 'touch' || touch?.id !== event.pointerId) { return; }
@@ -206,11 +209,15 @@ export class TimeChart {
 
     panelTop(index) { return MARGIN.top + index * (this.panelHeight + MARGIN.gap); }
 
-    /** Horizontal pixel of a time, with the fisheye as it was when the panels were rendered. */
+    /** Horizontal pixel of a time, with the window and fisheye as they were when the panels were rendered. */
     x(seconds) {
         return MARGIN.left
-            + (this.#axis.map(seconds, this.#focus) / this.#duration) * this.plotWidth;
+            + ((this.#axis.map(seconds, this.#focus) - this.#viewStart) / this.#span) * this.plotWidth;
     }
+
+    /** The window the panels were rendered for, in seconds; a chart draws only what lies inside it. */
+    get renderedStart() { return this.#viewStart; }
+    get renderedEnd() { return this.#viewStart + this.#span; }
 
     /** How much the fisheye stretches the axis at a time, as rendered. 1 without zoom. */
     magnification(seconds) { return this.#axis.magnification(seconds, this.#focus); }
@@ -228,6 +235,12 @@ export class TimeChart {
         return this.#axis.timeAtFraction((x - MARGIN.left) / this.plotWidth);
     }
 
+    /** Where the cursor goes for a pointer at pixel `x`: null over the part of the window past the end of the recording. */
+    #cursorTime(x) {
+        const time = this.#timeAt(x);
+        return this.#axis.duration > 0 && time <= this.#axis.duration ? time : null;
+    }
+
     /**
      * The time drawn at a pixel, undoing the fisheye as last rendered. Differs from `#timeAt` when
      * the focus is not the time under the pointer, e.g. a tap, which leaves no hover cursor.
@@ -241,6 +254,8 @@ export class TimeChart {
         this.#ratio = window.devicePixelRatio || 1;
         this.#width = box.width;
         this.#height = box.height;
+        // The length of the time window follows the width of the plot.
+        this.#axis.setPlotWidth(this.plotWidth);
         for (const canvas of [this.#canvas, this.#background]) {
             canvas.width = Math.round(box.width * this.#ratio);
             canvas.height = Math.round(box.height * this.#ratio);
@@ -252,8 +267,9 @@ export class TimeChart {
         const axis = this.#axis;
         // The fisheye follows its focus: render the panels again once it has moved half a pixel.
         const moved = axis.zoom > 1 && axis.duration > 0 && this.plotWidth > 0
-            && Math.abs(axis.focus - this.#focus) * this.plotWidth / axis.duration >= 0.5;
-        if (moved || axis.zoom !== this.#zoom || axis.duration !== this.#duration) {
+            && Math.abs(axis.focus - this.#focus) * this.plotWidth / axis.viewSpan >= 0.5;
+        if (moved || axis.zoom !== this.#zoom || axis.duration !== this.#duration
+            || axis.viewStart !== this.#viewStart || axis.viewSpan !== this.#span) {
             this.#render();
         }
         this.#draw();
@@ -264,6 +280,8 @@ export class TimeChart {
         this.#focus = axis.duration > 0 ? axis.focus : 0;
         this.#zoom = axis.zoom;
         this.#duration = axis.duration;
+        this.#viewStart = axis.viewStart;
+        this.#span = axis.viewSpan;
         const context = this.#background.getContext('2d');
         context.setTransform(this.#ratio, 0, 0, this.#ratio, 0, 0);
         context.clearRect(0, 0, this.#width, this.#height);
@@ -281,8 +299,9 @@ export class TimeChart {
         // Whole seconds, each labelled only if it is a multiple of the step that suits the axis
         // there: finer where the fisheye stretches it, coarser where it squeezes it.
         let lastX = -Infinity;
-        for (let t = 0; t <= this.#duration; t++) {
-            const step = niceTimeStep(this.#duration / this.magnification(t), this.plotWidth);
+        const end = this.#viewStart + this.#span;
+        for (let t = Math.ceil(this.#viewStart); t <= end; t++) {
+            const step = niceTimeStep(this.#span / this.magnification(t), this.plotWidth);
             if (t % step !== 0) { continue; }
             const x = this.x(t);
             // Skip a last label that would run off the right edge.

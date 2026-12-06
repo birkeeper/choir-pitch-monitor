@@ -62,10 +62,12 @@
             </label>
         </div>
         <div class="d-flex flex-row align-items-center mb-2 mx-2">
-            <button id="record" class="button-label flex-grow-0 flex-shrink-0" disabled title="Record (not available yet)" aria-label="Record"></button>
-            <button id="stop" class="button-label flex-grow-0 flex-shrink-0 ms-2" disabled title="Stop (not available yet)" aria-label="Stop"></button>
+            <button id="record" class="button-label flex-grow-0 flex-shrink-0" title="Record" aria-label="Record"></button>
+            <button id="stop" class="button-label flex-grow-0 flex-shrink-0 ms-2" disabled title="Stop" aria-label="Stop"></button>
             <select id="inputDevice" class="device-select flex-grow-0 flex-shrink-1 ms-2" aria-label="Recording device"><option value="">Default</option></select>
             <span id="inputFormat" class="flex-grow-0 flex-shrink-0 ms-2 text-nowrap"></span>
+            <input type="text" id="downloadName" class="device-select flex-grow-1 flex-shrink-1 ms-2 d-none" aria-label="File name of the download" title="File name; .flac is added" spellcheck="false" autocomplete="off" autocapitalize="off">
+            <button id="download" class="button-label flex-grow-0 flex-shrink-0 ms-2 d-none" title="Download the recording as FLAC" aria-label="Download the recording as FLAC"></button>
             <button id="micToggle" class="button-label flex-grow-0 flex-shrink-0" aria-pressed="false" title="Live monitoring" aria-label="Live monitoring"></button>
             <canvas id="levelMeter" class="flex-grow-0 flex-shrink-1 ms-2" style="min-width: 0"></canvas>
         </div>

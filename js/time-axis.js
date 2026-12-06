@@ -2,14 +2,28 @@
 // cursor. One TimeAxis serves every chart, so that they stay aligned and the cursor in one is the
 // cursor in all of them.
 //
+// The axis shows a window of the recording, always the same length for a given screen: the plot's
+// width in pixels times TIME_SECONDS_PER_PIXEL (see setPlotWidth). The scale does not depend on the
+// length of the recording: a recording shorter than the window fills the left of it and the rest
+// stays empty. The window follows the live edge while the microphone is being analysed (setLive),
+// and otherwise the playhead: it stays put while the playhead is inside it, and moves on a page at a
+// time, with the playhead near its left edge, when the playhead leaves it.
+//
 // Playhead and cursor are held at frame resolution: whatever time they are given is moved to the
 // nearest analysis frame, the finest step the data has.
 
-import { FRAME_DURATION, FISHEYE_D_MAX, FISHEYE_DEMAGNIFICATION_WIDTH } from '../constants.js';
+import {
+    FRAME_DURATION, FISHEYE_D_MAX, FISHEYE_DEMAGNIFICATION_WIDTH, TIME_SECONDS_PER_PIXEL,
+    TIME_DEFAULT_PLOT_WIDTH,
+} from '../constants.js';
 import { fisheye } from './fisheye.js';
 
 export class TimeAxis {
-    #duration = 0;       // s
+    #duration = 0;       // s, the whole recording
+    #viewStart = 0;      // s, the window on show
+    #viewEnd = 0;
+    #live = false;       // the window follows the end of a growing recording
+    #plotWidth = TIME_DEFAULT_PLOT_WIDTH;   // px, which sets how long the window is
     #frames = 0;
     #zoom = 1;           // fisheye magnification at the focus; 1 is a linear axis
     #playhead = 0;       // s, on the frame grid
@@ -19,6 +33,29 @@ export class TimeAxis {
     #lens = new fisheye(FISHEYE_D_MAX, 0, FISHEYE_DEMAGNIFICATION_WIDTH, 'continuous');
 
     get duration() { return this.#duration; }
+    /** The window on show, in seconds of the recording. */
+    get viewStart() { return this.#viewStart; }
+    get viewEnd() { return this.#viewEnd; }
+    get viewSpan() { return this.#viewEnd - this.#viewStart; }
+
+    /** Seconds the window covers: the plot's width times TIME_SECONDS_PER_PIXEL. */
+    get windowSeconds() { return this.#plotWidth * TIME_SECONDS_PER_PIXEL; }
+
+    /**
+     * The width of the charts' plot area, in pixels. A wider plot shows a longer window. The window
+     * keeps its place: the end of a live recording stays in view, and so does the playhead.
+     */
+    setPlotWidth(pixels) {
+        if (!(pixels > 0) || pixels === this.#plotWidth) { return; }
+        this.#plotWidth = pixels;
+        if (this.#live) {
+            this.#setView(this.#duration - this.windowSeconds);
+        } else {
+            this.#setView(this.#viewStart);
+            this.#followPlayhead();
+        }
+        this.#notify();
+    }
     get frames() { return this.#frames; }
     get zoom() { return this.#zoom; }
     get playhead() { return this.#playhead; }
@@ -40,10 +77,44 @@ export class TimeAxis {
     /** A new recording (or none, with 0 frames). */
     setRecording(duration, frames) {
         this.#duration = duration;
-        this.#lens.rangeX([0, duration]);
         this.#frames = frames;
         this.#playhead = 0;
         this.#cursor = null;
+        this.#setView(0);
+        this.#notify();
+    }
+
+    /** Put the window at `start`, as far as the recording allows, and point the lens at it. */
+    #setView(start) {
+        const span = this.windowSeconds;
+        const first = Math.min(Math.max(0, start), Math.max(0, this.#duration - span));
+        this.#viewStart = first;
+        this.#viewEnd = first + span;
+        this.#lens.rangeX([this.#viewStart, this.#viewEnd]);
+    }
+
+    /** Move the window on a page if the playhead has left it (or is about to). */
+    #followPlayhead() {
+        const span = this.windowSeconds;
+        if (this.#playhead >= this.#viewStart && this.#playhead <= this.#viewEnd - 0.05 * span) { return; }
+        this.#setView(this.#playhead - 0.1 * span);
+    }
+
+    /** While true, the window shows the end of the recording as it grows. */
+    setLive(live) { this.#live = live; }
+
+    /**
+     * A recording that has grown (a take being recorded): a new length, with the playhead and the
+     * cursor where they were.
+     */
+    extendRecording(duration, frames) {
+        this.#duration = duration;
+        this.#frames = frames;
+        if (this.#live) {
+            this.#setView(duration - this.windowSeconds);
+        } else {
+            this.#followPlayhead();
+        }
         this.#notify();
     }
 
@@ -59,6 +130,7 @@ export class TimeAxis {
         const snapped = this.snap(seconds);
         if (snapped === this.#playhead) { return; }
         this.#playhead = snapped;
+        if (!this.#live) { this.#followPlayhead(); }
         this.#notify();
     }
 
@@ -104,17 +176,17 @@ export class TimeAxis {
         return frame * FRAME_DURATION;
     }
 
-    /** The time at a fraction of the linear axis. */
+    /** The time at a fraction of the linear axis (of the window on show). */
     timeAtFraction(fraction) {
-        return Math.min(this.#duration, Math.max(0, fraction * this.#duration));
+        return this.#viewStart + Math.min(1, Math.max(0, fraction)) * this.viewSpan;
     }
 
     /**
      * Distance from the focus to the edge of the lens on the side of `delta` (seconds from the
-     * focus): D_max, or the distance to the end of the recording if that is nearer.
+     * focus): D_max, or the distance to the edge of the window if that is nearer.
      */
     #reach(delta, focus) {
-        return Math.min(FISHEYE_D_MAX, delta >= 0 ? this.#duration - focus : focus);
+        return Math.min(FISHEYE_D_MAX, delta >= 0 ? this.#viewEnd - focus : focus - this.#viewStart);
     }
 
     /** The normalised distance from the focus, or null if the lens leaves the time alone (no zoom, or outside it). */

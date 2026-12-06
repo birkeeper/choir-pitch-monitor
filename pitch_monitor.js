@@ -1,5 +1,8 @@
-// App shell: load a recording, run the analysis worker, find pitch tracks, and show the ensemble's
-// drift, spread and key and the pitches of the tracks.
+// App shell: load a recording or listen to the microphone, run the analysis worker, find pitch
+// tracks, and show the ensemble's drift, spread and key and the pitches of the tracks.
+//
+// A microphone session is either live (analysed, nothing kept) or a take (analysed and written to
+// disk, to be played back and downloaded as FLAC); see the states below.
 //
 // Everything after the worker's salience map is causal and fed frame by frame (worker/pitch-tracker.js
 // and worker/ensemble.js, run by worker/ensemble-pipeline.js), so a recording is reviewed with
@@ -8,9 +11,15 @@
 import { AudioSource } from './js/audio-source.js';
 import {
     getFileOpenSvg, getPlaySvg, getPauseSvg, getRecordSvg, getStopSvg, getMicSvg, getEmptyMicSvg,
+    getDownloadSvg,
 } from './js/icons.js';
 import { Microphone, listDevices } from './js/microphone.js';
+import { LiveSession } from './js/live-session.js';
+import {
+    Take, openTakeFile, removeStaleTakeFiles, TAKE_WAV, TAKE_FLAC,
+} from './js/take-recorder.js';
 import { LevelMeter } from './js/level-meter.js';
+import { defaultTakeName, cleanFileName } from './js/file-name.js';
 import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
 import { trackEnsemble } from './worker/ensemble-pipeline.js';
@@ -20,7 +29,7 @@ import { EnsembleChart } from './js/ensemble-chart.js';
 import { PitchChart } from './js/pitch-chart.js';
 import { buildPitchData } from './js/pitch-data.js';
 import {
-    SAMPLE_RATE, FRAME_RATE, CENTS_PER_BIN, N_BINS, REFERENCE_A4,
+    SAMPLE_RATE, FRAME_RATE, FRAME_DURATION, CENTS_PER_BIN, N_BINS, REFERENCE_A4, LIVE_CHART_REFRESH_MS,
     DEFAULT_THRESHOLD, DEFAULT_REFINE, FISHEYE_MAGNIFICATION_MAX,
     KEY_FIT_SMOOTHNESS_MIN, KEY_FIT_SMOOTHNESS_MAX, KEY_FIT_SMOOTHNESS_STEP,
     KEY_FIT_SMOOTHNESS_DEFAULT, PLAYBACK_RATE_MIN, PLAYBACK_RATE_MAX, PLAYBACK_RATE_STEP,
@@ -52,6 +61,8 @@ const elements = {
     inputDevice: document.getElementById('inputDevice'),
     inputFormat: document.getElementById('inputFormat'),
     micToggle: document.getElementById('micToggle'),
+    download: document.getElementById('download'),
+    downloadName: document.getElementById('downloadName'),
     meter: document.getElementById('levelMeter'),
     speed: document.getElementById('speed'),
     speedValue: document.getElementById('speedValue'),
@@ -77,6 +88,7 @@ elements.pauseLabel.innerHTML = getPlaySvg(ICON_SIZE_PX);
 elements.record.innerHTML = getRecordSvg(ICON_SIZE_PX);
 elements.stop.innerHTML = getStopSvg(ICON_SIZE_PX);
 elements.micToggle.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
+elements.download.innerHTML = getDownloadSvg(ICON_SIZE_PX);
 
 elements.version.textContent = VERSION;
 
@@ -114,6 +126,8 @@ Object.assign(elements.smoothness, {
 // One time axis for both charts: they share the zoom, the playhead and the cursor.
 const axis = new TimeAxis();
 const seek = (seconds) => {
+    // The live edge is the only place to look while the microphone is being analysed.
+    if (state === 'live' || state === 'recording') { return; }
     elements.audio.currentTime = seconds;
     showPlayhead();
 };
@@ -122,6 +136,22 @@ const pitchChart = new PitchChart(elements.pitchChart, elements.pitchTooltip, ax
 
 /** Everything about the recording currently loaded. Null until one is analysed. */
 let session = null;
+
+// What the microphone part of the page is doing:
+//   idle       nothing; a loaded file, or a finished live session, may be on show
+//   live       the microphone is open and analysed; nothing is kept
+//   recording  the same, and written to disk as a take
+//   paused     a take is on hold: the microphone stays open but its audio is dropped, and what has
+//              been recorded so far can be played
+//   stopped    a take is finished; it can be played and downloaded
+let state = 'idle';
+/** The running LiveSession (live, recording, paused), else null. */
+let live = null;
+/** The take on disk (paused, stopped), else null. */
+let take = null;
+let microphone = null;
+let changing = false;           // a transition between states is under way
+let flacBusy = false;           // a FLAC file is being made
 let worker = null;
 let analysing = false;
 let decoding = false;
@@ -150,7 +180,7 @@ function alertUser(message, variant = 'danger', id = null, onClosed = null) {
 function setLoading(loading) {
     elements.inputLabel.classList.toggle('d-none', loading);
     elements.cancel.classList.toggle('d-none', !loading);
-    elements.micToggle.disabled = loading;
+    renderControls();
 }
 
 function setProgress(fraction, label) {
@@ -204,11 +234,12 @@ function clearDebugInfo() {
 }
 
 async function analyse(file) {
-    if (analysing || decoding) { return; }
-    stopLive();
+    if (analysing || decoding || changing || state === 'recording' || state === 'paused') { return; }
+    if (!confirmReplaceTake()) { return; }
+    leaveMicrophone();
 
     if (session) {
-        session.source.dispose();
+        session.source?.dispose();
         session = null;
     }
     elements.player.classList.add('d-none');
@@ -353,18 +384,36 @@ function showRecording(newSession) {
  */
 function updateEnsemble() {
     if (!session) { return; }
+    if (live) {
+        // Still being recorded: track again from the peaks so far, and carry on from there.
+        live.rebuild();
+        refreshLive();
+        return;
+    }
     const { peaks, frames } = session;
+    applyEnsemble(trackEnsemble(peaks, frames, trackerOptions()));
+}
+
+/** The settings of the ensemble trackers: the starting key, the other keys and the smoothness. */
+function trackerOptions() {
     const key = elements.key.value;
-    const keys = key === 'none' ? []
-        : selectedOtherKeys();
-    const result = trackEnsemble(peaks, frames, { key, keys, smoothness: readSmoothness() });
+    return {
+        key,
+        keys: key === 'none' ? [] : selectedOtherKeys(),
+        smoothness: readSmoothness(),
+    };
+}
+
+/** Show a result of the trackers (from trackEnsemble or a live snapshot). */
+function applyEnsemble(result) {
+    const { key, keys } = trackerOptions();
     session.ensemble = {
         time: result.time, keyDrift: result.keyDrift, spread: result.spread,
         keyName: result.keyName,
         // The key is only worth showing beside the cursor when the song can change key.
         multiKey: keys.length > 0,
     };
-    session.pitches = buildPitchData(result.samples, session.ensemble, key, frames);
+    session.pitches = buildPitchData(result.samples, session.ensemble, key, session.frames);
     ensembleChart.setData(session.ensemble);
     pitchChart.setData(session.pitches);
     showPlayhead();
@@ -439,7 +488,9 @@ function applyPlaybackRate() {
  * display would be showing at that moment.
  */
 function showPlayhead() {
-    axis.setPlayhead(elements.audio.currentTime || 0);
+    // While the microphone is analysed the playhead is the live edge, the newest frame.
+    const liveEdge = state === 'live' || state === 'recording';
+    axis.setPlayhead(liveEdge ? (session?.audioSeconds ?? 0) : (elements.audio.currentTime || 0));
     const ensemble = session?.ensemble;
     const index = ensemble ? latestIndex(ensemble.time, axis.playhead + 1e-9) : -1;
     elements.driftNow.textContent = formatCents(index >= 0 ? ensemble.keyDrift[index] : NaN, true);
@@ -496,8 +547,6 @@ function formatDuration(seconds) {
 // --- microphone and devices -----------------------------------------------------------------
 
 const meter = new LevelMeter(elements.meter);
-let microphone = null;
-let opening = false;
 let meterFrame = 0;
 
 /** The microphone and speaker menus. Names only appear once the user has granted microphone access. */
@@ -517,69 +566,11 @@ function fillDeviceMenu(menu, devices, fallbackName) {
     menu.value = devices.some((device) => device.deviceId === chosen) ? chosen : '';
 }
 
-function showInputFormat() {
-    if (!microphone) { elements.inputFormat.textContent = ''; return; }
-    const channels = microphone.channels === 2 ? 'stereo' : 'mono';
-    const { deviceRate, contextRate } = microphone;
-    elements.inputFormat.textContent = deviceRate && deviceRate !== contextRate
-        ? `${deviceRate} Hz (context ${contextRate} Hz) \u00b7 ${channels}`
-        : `${deviceRate ?? contextRate} Hz \u00b7 ${channels}`;
-}
-
-function drawMeter() {
-    if (!microphone) { return; }
-    meter.update(microphone.readPeaks());
-    meterFrame = requestAnimationFrame(drawMeter);
-}
-
-/** Open the microphone and start the level meter. Must run from the click that asked for it. */
-async function startLive() {
-    if (microphone || opening || analysing || decoding) { return; }
-    opening = true;
-    elements.micToggle.disabled = true;
-    const candidate = new Microphone();
-    try {
-        await candidate.open(elements.inputDevice.value);
-    } catch (error) {
-        opening = false;
-        elements.micToggle.disabled = false;
-        alertUser(microphoneError(error));
-        return;
-    }
-    opening = false;
-    elements.micToggle.disabled = false;
-    microphone = candidate;
-    microphone.onLost = (reason) => {
-        stopLive();
-        alertUser(`Live monitoring stopped: ${reason}.`, 'warning');
-    };
-
-    // The playback is unavailable while the microphone is open, and would feed back into it.
-    elements.audio.pause();
-    elements.player.classList.add('inactive');
-    elements.micToggle.innerHTML = getMicSvg(ICON_SIZE_PX);
-    elements.micToggle.setAttribute('aria-pressed', 'true');
-    meter.setChannels(microphone.channels);
-    meter.resetMaxima();
-    showInputFormat();
-    debugInfo(`microphone open: ${elements.inputFormat.textContent}`);
-    drawMeter();
-    // Device names are only available now that access has been granted.
-    refreshDevices();
-}
-
-/** Close the microphone. The meter keeps its maxima until the next session. */
-function stopLive() {
-    if (!microphone) { return; }
-    cancelAnimationFrame(meterFrame);
-    microphone.onLost = null;
-    microphone.close();
-    microphone = null;
-    meter.clearLevels();
-    elements.player.classList.remove('inactive');
-    elements.micToggle.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
-    elements.micToggle.setAttribute('aria-pressed', 'false');
-    showInputFormat();
+function describeFormat(rate, channels, deviceRate = null) {
+    const layout = channels === 2 ? 'stereo' : 'mono';
+    return deviceRate && deviceRate !== rate
+        ? `${deviceRate} Hz (context ${rate} Hz) · ${layout}`
+        : `${rate} Hz · ${layout}`;
 }
 
 function microphoneError(error) {
@@ -592,15 +583,408 @@ function microphoneError(error) {
     }
 }
 
-elements.micToggle.addEventListener('click', () => {
-    if (microphone) { stopLive(); } else { startLive(); }
+// --- the meter ------------------------------------------------------------------------------
+
+function drawMeter() {
+    if (!microphone) { return; }
+    meter.update(microphone.readPeaks());
+    meterFrame = requestAnimationFrame(drawMeter);
+}
+
+/** Monitoring on: the levels follow the microphone, and the maxima start again. */
+function startMeter() {
+    cancelAnimationFrame(meterFrame);
+    meter.setChannels(microphone.channels);
+    meter.resetMaxima();
+    drawMeter();
+}
+
+/** Monitoring off: the levels drop to nothing; the maxima stay. */
+function stopMeter() {
+    cancelAnimationFrame(meterFrame);
+    meter.clearLevels();
+}
+
+// --- the microphone -------------------------------------------------------------------------
+
+/**
+ * Open the microphone, unless it is open. Must run from the click that asked for it.
+ * @returns {Promise<boolean>} whether it is open
+ */
+async function openMicrophone() {
+    if (microphone) { return true; }
+    const candidate = new Microphone();
+    try {
+        await candidate.open(elements.inputDevice.value);
+    } catch (error) {
+        alertUser(microphoneError(error));
+        return false;
+    }
+    microphone = candidate;
+    microphone.onLost = (reason) => {
+        alertUser(`The microphone stopped: ${reason}.`, 'warning');
+        // What has been recorded so far is kept.
+        guarded(async () => {
+            if (state === 'live') { await stopLiveSession(); }
+            else if (live) { await stopRecording(); }
+            else { closeMicrophone(); }
+        });
+    };
+    elements.inputFormat.textContent = describeFormat(microphone.rate, microphone.channels, microphone.deviceRate);
+    debugInfo(`microphone open: ${elements.inputFormat.textContent}`);
+    // Device names are only available now that access has been granted.
+    refreshDevices();
+    return true;
+}
+
+function closeMicrophone() {
+    if (!microphone) { return; }
+    stopMeter();
+    microphone.onLost = null;
+    microphone.close();
+    microphone = null;
+}
+
+// --- states ---------------------------------------------------------------------------------
+
+function setState(next) {
+    state = next;
+    // While audio is being taken in, the charts show the newest two minutes; otherwise the playhead's.
+    axis.setLive(next === 'live' || next === 'recording');
+    renderControls();
+}
+
+/** Run a transition; clicks that come while it is under way are ignored. */
+async function guarded(action) {
+    if (changing) { return; }
+    changing = true;
+    renderControls();
+    try {
+        await action();
+    } catch (error) {
+        console.error(error);
+        alertUser(error.message || String(error));
+    } finally {
+        changing = false;
+        renderControls();
+    }
+}
+
+/** Enable, show and label the controls for the state. */
+function renderControls() {
+    const recording = state === 'recording';
+    const paused = state === 'paused';
+    const busy = changing || analysing || decoding;
+
+    elements.record.innerHTML = recording ? getPauseSvg(ICON_SIZE_PX) : getRecordSvg(ICON_SIZE_PX);
+    const recordLabel = recording ? 'Pause recording' : paused ? 'Resume recording' : 'Record';
+    elements.record.title = recordLabel;
+    elements.record.setAttribute('aria-label', recordLabel);
+    elements.record.disabled = busy;
+    elements.stop.disabled = busy || !(recording || paused);
+
+    elements.micToggle.innerHTML = state === 'live' ? getMicSvg(ICON_SIZE_PX) : getEmptyMicSvg(ICON_SIZE_PX);
+    elements.micToggle.setAttribute('aria-pressed', String(state === 'live'));
+    elements.micToggle.disabled = busy || recording || paused;
+
+    // The microphone of a take stays the same until it is finished.
+    elements.inputDevice.disabled = recording || paused;
+    elements.input.disabled = recording || paused;
+    elements.inputLabel.classList.toggle('inactive', recording || paused);
+
+    // The player is unavailable while audio is being taken in: it would feed back into the microphone.
+    elements.player.classList.toggle('inactive', state === 'live' || recording);
+
+    elements.download.classList.toggle('d-none', state !== 'stopped' || !take);
+    elements.downloadName.classList.toggle('d-none', state !== 'stopped' || !take);
+    elements.download.disabled = flacBusy || busy;
+}
+
+/** A finished take that was never downloaded is not thrown away without asking. */
+function confirmReplaceTake() {
+    if (!take || take.downloaded) { return true; }
+    return window.confirm('The recording has not been downloaded. Replace it?');
+}
+
+/** Leave the microphone and any take, for a file to be loaded. */
+function leaveMicrophone() {
+    live?.abort();
+    live = null;
+    closeMicrophone();
+    take?.dispose();
+    take = null;
+    elements.inputFormat.textContent = '';
+    setState('idle');
+}
+
+/**
+ * Start a new session (live or a take), replacing everything on show, on the open microphone.
+ * @param {boolean} record
+ */
+async function beginSession(record) {
+    live?.abort();
+    live = null;
+    // The files of the last take have to be gone before a new one is started.
+    await take?.dispose();
+    take = null;
+    session?.source?.dispose();
+    session = null;
+    elements.audio.pause();
+    elements.audio.removeAttribute('src');
+    elements.audio.load();
+    elements.player.classList.add('d-none');
+    showRecording(null);
+    clearDebugInfo();
+    askForKey();
+
+    session = { source: null, frames: 0, audioSeconds: 0, startedAt: new Date() };
+    live = new LiveSession({
+        worker: ensureWorker(),
+        microphone,
+        record,
+        options: trackerOptions,
+        onUpdate: scheduleLiveRefresh,
+        onStatus: (message) => { debugInfo(message); setLiveLabel(message); },
+        onError: (message, stack) => {
+            alertUser(message);
+            if (stack) { console.error(stack); }
+        },
+    });
+    try {
+        await live.begin();
+    } catch (error) {
+        live.abort();
+        live = null;
+        closeMicrophone();
+        setState('idle');
+        throw error;
+    }
+    elements.inputFormat.textContent = describeFormat(microphone.rate, microphone.channels, microphone.deviceRate);
+    setMessage(record ? 'Recording' : 'Live');
+    startMeter();
+    setState(record ? 'recording' : 'live');
+    setLiveLabel();
+}
+
+// The charts follow the live analysis at a few frames a second at most.
+let refreshTimer = null;
+let lastRefresh = 0;
+let lastRefreshCost = 0;
+function scheduleLiveRefresh() {
+    if (refreshTimer) { return; }
+    // A long take makes each redraw dearer; leave the page at least four times as long as one costs.
+    const interval = Math.max(LIVE_CHART_REFRESH_MS, 4 * lastRefreshCost);
+    const wait = Math.max(0, interval - (performance.now() - lastRefresh));
+    refreshTimer = setTimeout(() => { refreshTimer = null; refreshLive(); }, wait);
+}
+
+function refreshLive() {
+    if (!live || !session) { return; }
+    lastRefresh = performance.now();
+    session.frames = live.frames;
+    session.audioSeconds = live.frames * FRAME_DURATION;
+    axis.extendRecording(session.audioSeconds, session.frames);
+    applyEnsemble(live.snapshot());
+    lastRefreshCost = performance.now() - lastRefresh;
+    setLiveLabel();
+}
+
+/** The progress line: what the session is doing and how long it has gone on. */
+function setLiveLabel(status = null) {
+    if (!session) { return; }
+    const verb = state === 'recording' ? 'recording' : state === 'paused' ? 'paused' : 'live';
+    // About 3 s of audio waiting means the analysis cannot keep up with this device.
+    const behind = live && live.backlog > 260 ? ' - analysis falling behind' : '';
+    const text = status && !live?.backend ? status : `${verb} ${formatClock(session.audioSeconds)}${behind}`;
+    setProgress(0, text);
+}
+
+async function pauseRecording() {
+    const { file, frames } = await live.pause();
+    stopMeter();
+    take = new Take(file, { rate: live.rate, channels: live.channels, frames });
+    elements.audio.src = take.playbackUrl();
+    // The playhead stays at the end of what is recorded, where the charts are looking; playing it
+    // from there starts again from the beginning.
+    elements.audio.addEventListener('loadedmetadata', () => {
+        elements.audio.currentTime = elements.audio.duration;
+    }, { once: true });
+    elements.player.classList.remove('d-none');
+    setState('paused');
+    setLiveLabel();
+    showPlayhead();
+}
+
+async function resumeRecording() {
+    elements.audio.pause();
+    elements.audio.removeAttribute('src');
+    elements.audio.load();
+    take?.release();
+    take = null;
+    await live.resume();
+    startMeter();
+    setState('recording');
+    setLiveLabel();
+}
+
+/**
+ * Finish a session's analysis and file. If that fails (the worker died, the disk is full) the session
+ * is dropped, so that the page is not stuck in a state it cannot leave.
+ * @returns the result, or null if it failed
+ */
+async function finishOrGiveUp(finished) {
+    try {
+        return await finished.finish();
+    } catch (error) {
+        finished.abort();
+        live = null;
+        closeMicrophone();
+        setState('idle');
+        alertUser(`The session could not be finished: ${error.message}`);
+        return null;
+    }
+}
+
+/** End a take (from recording or paused): finish the analysis and the file, and show it all. */
+async function stopRecording() {
+    stopMeter();
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+    const finished = live;
+    const result = await finishOrGiveUp(finished);
+    if (!result) { return; }
+    closeMicrophone();
+    take?.release();
+    live = null;
+
+    take = new Take(result.file, { rate: finished.rate, channels: finished.channels, frames: result.recordedFrames });
+    session.source = take;
+    session.peaks = finished.store.toPeaks();
+    session.frames = result.frames;
+    session.audioSeconds = take.duration;
+    elements.audio.src = take.playbackUrl();
+    elements.player.classList.remove('d-none');
+    elements.inputFormat.textContent = describeFormat(take.rate, take.channels);
+    // The name of the download starts as the time the take was begun, and can be changed.
+    elements.downloadName.value = defaultTakeName(session.startedAt);
+    setState('stopped');
+    // The corrected fits of a key change replace the provisional ones, as for a file.
+    showRecording(session);
+    setProgress(1, 'done');
+    setMessage('Recording');
+}
+
+/** End a live session: the analysis of the tail, then the charts stay. */
+async function stopLiveSession() {
+    stopMeter();
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+    const finished = live;
+    const result = await finishOrGiveUp(finished);
+    if (!result) { return; }
+    closeMicrophone();
+    live = null;
+    session.peaks = finished.store.toPeaks();
+    session.frames = result.frames;
+    session.audioSeconds = result.frames * FRAME_DURATION;
+    elements.inputFormat.textContent = '';
+    setState('idle');
+    showRecording(session);
+    setProgress(1, 'done');
+    setMessage(HINT);
+}
+
+/**
+ * Start a live session or a take from a click. The microphone is asked for before the question
+ * about replacing a take, because iOS only lets audio start from the click itself.
+ */
+async function startSession(record) {
+    const wasOpen = microphone !== null;
+    const opened = openMicrophone();
+    if (!confirmReplaceTake()) {
+        if ((await opened) && !wasOpen) { closeMicrophone(); }
+        return;
+    }
+    if (!(await opened)) { return; }
+    await beginSession(record);
+}
+
+elements.micToggle.addEventListener('click', () => guarded(async () => {
+    if (state === 'live') { await stopLiveSession(); return; }
+    await startSession(false);
+}));
+
+elements.record.addEventListener('click', () => guarded(async () => {
+    if (state === 'recording') { await pauseRecording(); return; }
+    if (state === 'paused') { await resumeRecording(); return; }
+    await startSession(true);
+}));
+
+elements.stop.addEventListener('click', () => guarded(stopRecording));
+
+// A different microphone takes effect at once in a live session, and otherwise on the next start.
+elements.inputDevice.addEventListener('change', () => {
+    if (state !== 'live') { return; }
+    guarded(async () => {
+        live.abort();
+        live = null;
+        closeMicrophone();
+        if (!(await openMicrophone())) { setState('idle'); return; }
+        await beginSession(false);
+    });
 });
 
-// A different microphone takes effect immediately in a live session.
-elements.inputDevice.addEventListener('change', () => {
-    if (!microphone) { return; }
-    stopLive();
-    startLive();
+// --- FLAC download --------------------------------------------------------------------------
+
+/** Convert the take's WAV file to FLAC (in a worker, in blocks). Returns the FLAC File. */
+function encodeFlac() {
+    return new Promise((resolve, reject) => {
+        const encoder = new Worker('./worker/flac-worker.js', { type: 'module' });
+        encoder.onmessage = async (event) => {
+            const data = event.data;
+            if (data.type === 'PROGRESS') {
+                setProgress(data.fraction, `FLAC ${Math.round(100 * data.fraction)}%`);
+                return;
+            }
+            encoder.terminate();
+            if (data.type === 'DONE') { resolve(await openTakeFile(TAKE_FLAC)); }
+            else { reject(new Error(data.message || 'FLAC encoding failed')); }
+        };
+        encoder.onerror = (event) => { encoder.terminate(); reject(new Error(event.message || 'FLAC encoding failed')); };
+        encoder.postMessage({ type: 'ENCODE', wav: TAKE_WAV, flac: TAKE_FLAC });
+    });
+}
+
+elements.downloadName.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { elements.download.click(); }
+});
+
+elements.download.addEventListener('click', async () => {
+    if (!take || flacBusy) { return; }
+    flacBusy = true;
+    renderControls();
+    try {
+        take.flac ??= await encodeFlac();
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(take.flac);
+        link.href = url;
+        // What was typed, cleaned; shown back so that the field says what the file is called.
+        const name = cleanFileName(elements.downloadName.value, defaultTakeName(session?.startedAt));
+        elements.downloadName.value = name;
+        link.download = `${name}.flac`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        take.downloaded = true;
+        setProgress(1, 'done');
+    } catch (error) {
+        setProgress(0, 'failed');
+        alertUser(`Could not make the FLAC file: ${error.message}`);
+    } finally {
+        flacBusy = false;
+        renderControls();
+    }
 });
 
 // Output device: Safari has no setSinkId, so the menu stays hidden there.
@@ -619,6 +1003,8 @@ if (typeof HTMLMediaElement.prototype.setSinkId === 'function') {
 
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
 refreshDevices();
+removeStaleTakeFiles();
+renderControls();
 
 // --- wiring ---------------------------------------------------------------------------------
 

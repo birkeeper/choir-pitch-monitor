@@ -12,6 +12,17 @@ const DOT = 3;                 // px, side of a sample's square
 const MIN_SPAN = 12;           // semitones; the plot never zooms in on a narrower range
 const MIN_LABEL_SPACING = 14;  // px between pitch labels
 
+/** Index of the first of the first `count` frames in the sorted `frames` that is >= `wanted`. */
+function firstSampleAt(frames, count, wanted) {
+    let low = 0;
+    let high = count;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (frames[middle] < wanted) { low = middle + 1; } else { high = middle; }
+    }
+    return low;
+}
+
 const noteName = (midi) => `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
 
 export class PitchChart extends TimeChart {
@@ -83,7 +94,10 @@ export class PitchChart extends TimeChart {
         context.rect(left, top, right - left, bottom - top);
         context.clip();
         const { count, frame, semitone, equalCents } = this.#data;
-        for (let i = 0; i < count; i++) {
+        // The samples are in frame order: only those of the window on show are drawn.
+        const lastFrame = Math.ceil(this.renderedEnd / FRAME_DURATION) + 1;
+        for (let i = firstSampleAt(frame, count, Math.floor(this.renderedStart / FRAME_DURATION) - 1); i < count; i++) {
+            if (frame[i] > lastFrame) { break; }
             const x = this.x(frame[i] * FRAME_DURATION);
             if (x < left - DOT || x > right + DOT) { continue; }
             context.fillStyle = spreadColor(equalCents[i]);

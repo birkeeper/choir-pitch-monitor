@@ -17,7 +17,8 @@
 #pause-label,
 #record,
 #stop,
-#micToggle {
+#micToggle,
+#download {
     padding: 4px;
 }
 

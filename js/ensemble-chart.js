@@ -86,7 +86,11 @@ export class EnsembleChart extends TimeChart {
             // caps close the joins between segments.
             const values = this.#data[panel.key];
             const times = this.#data.time;
-            for (let i = 1; i < values.length; i++) {
+            // Only the segments that touch the window on show: from the fit at or before its start
+            // to the first fit after its end.
+            const first = Math.max(1, latestIndex(times, this.renderedStart) + 1);
+            for (let i = first; i < values.length; i++) {
+                if (times[i - 1] > this.renderedEnd) { break; }
                 // NaN is a gap: no fit could be made there.
                 if (Number.isNaN(values[i - 1]) || Number.isNaN(values[i])) { continue; }
                 const x0 = this.x(times[i - 1]);

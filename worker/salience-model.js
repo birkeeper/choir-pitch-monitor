@@ -167,6 +167,25 @@ export class SalienceModel {
         return { salience, frames };
     }
 
+    /**
+     * Run the model on one window.
+     *
+     * @param {Float32Array} window exactly `windowSamples` mono samples at 22050 Hz
+     * @returns {Promise<Float32Array>} [windowFrames * bins], frame-major: frame f's salience of bin
+     *   b is at f * bins + b. Nothing is trimmed; the caller decides which frames have context.
+     */
+    async inferWindow(window) {
+        const input = tf.tensor3d(window, [1, this.#windowSamples, 1]);
+        let output;
+        try {
+            output = this.#model.execute({ [INPUT_NAME]: input });
+            return await output.data();
+        } finally {
+            input.dispose();
+            output?.dispose();
+        }
+    }
+
     dispose() {
         this.#model.dispose();
     }

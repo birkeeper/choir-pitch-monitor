@@ -188,6 +188,28 @@ export const PLAYBACK_RATE_MIN = 0.75;
 export const PLAYBACK_RATE_MAX = 1.5;
 export const PLAYBACK_RATE_STEP = 0.05;
 
+// The charts show this many seconds for every pixel of their width, so a wider screen shows more
+// time (2 minutes across a plot 1000 px wide), without a lower or upper limit. A longer recording
+// slides: the window follows the live edge while the microphone is analysed, and the playhead when a
+// recording is played.
+export const TIME_SECONDS_PER_PIXEL = 0.12;
+
+// The width the window is first worked out for, until a chart has been laid out and reports its own.
+export const TIME_DEFAULT_PLOT_WIDTH = 1000;
+
 export const FISHEYE_D_MAX = 60;            // s, D_max
 export const FISHEYE_DEMAGNIFICATION_WIDTH = 0.28;   // fraction of D_max, between 0 and 1
 export const FISHEYE_MAGNIFICATION_MAX = 5;         // the slider runs from 1 to this, in steps of 0.1
+
+// --- Live monitoring and recording ---------------------------------------------------------------
+
+// The model is dispatched on a window as soon as this many new frames are final, which is 0.26 s of
+// audio; when inference cannot keep up, the pending frames pile up and the next window takes more of
+// them, up to the 142 that a window can hold (the same stride as analysing a file).
+export const LIVE_MIN_STRIDE_FRAMES = 22;
+
+// Frames of microphone audio per block posted from the capture worklet (85 ms at 48 kHz).
+export const LIVE_CAPTURE_BLOCK_FRAMES = 4096;
+
+// The charts are redrawn from the live analysis at most this often.
+export const LIVE_CHART_REFRESH_MS = 250;

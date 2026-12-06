@@ -395,9 +395,13 @@ stored (30 minutes would be about 163 MB); only the peaks are, as for a loaded f
    as now. A key or smoothness change re-runs from the stored peaks; measure that cost at 30
    minutes (about 155k frames).
 6. **Charts.** Rebuild `buildPitchData` at about 4 Hz and make it incremental only if profiling
-   shows a need. `axis.setRecording()` is called as the take grows, with the playhead at the live
-   edge. *Open:* whether the live view shows the whole take or a sliding window; the fisheye lens
-   assumes a fixed duration.
+   shows a need. `axis.extendRecording()` is called as the take grows, with the playhead at the live
+   edge. The charts show a sliding window whose length follows the width of the plot:
+   `TIME_SECONDS_PER_PIXEL` (0.12, in `constants.js`) seconds per pixel, so 2 minutes across 1000 px,
+   with no lower or upper limit. The scale is that long even for a shorter recording, which fills
+   the left of it, and for recordings loaded from a file as well. The window follows the live edge while the microphone is
+   analysed, and the playhead otherwise (it turns a page when the playhead nears the right edge or
+   is moved out of it). The charts only draw the part of the data inside the window.
 7. **Recorder UI and session handling.**
    - Record, pause, stop; playback after stop or pause; the `<audio>` element is disabled while
      recording.
@@ -411,11 +415,20 @@ stored (30 minutes would be about 163 MB); only the peaks are, as for a loaded f
    - On stop: flush the worker, run a final `updateEnsemble()` so corrected fits replace the
      provisional ones, and build the `AudioSource`. `AudioSource.fromRecording` needs `objectUrl`,
      `info`, `duration` and `dispose()`; nothing outside `audio-source.js` uses `source.file`.
-8. **FLAC download.** A WASM libFLAC encoder vendored through `build_libraries.sh` as a single
-   module, run in its own worker: it reads the OPFS WAV in blocks and writes the FLAC to a second
-   OPFS file, with the device rate in the header. Add it to `PRECACHE` in `service-worker.js` and to
-   `THIRD-PARTY-NOTICES.md`. Download with `<a download>`, and offer `navigator.share({files})`
-   where available, especially on iOS.
+8. **FLAC download.** Done without a library: `worker/flac-encoder.js` is a small encoder (fixed
+   predictors of order 0 to 4, Rice coding, stereo decorrelation) whose output libFLAC decodes bit for
+   bit (`tests/flac.test.mjs`). It gives files a few percent larger than the reference encoder, and
+   needs no WASM, no vendoring and no entry in `THIRD-PARTY-NOTICES.md`. `worker/flac-worker.js` reads
+   the WAV in blocks as a `File` (no lock, so playback can go on) and writes the FLAC to a second
+   OPFS file; the download is an `<a download>` of it. If the file size matters more later, libFLAC
+   can replace the encoder module without touching the rest.
+
+**Status (2026-12-06):** phases 2 to 8 and the UI of phase 7 are implemented. The files are
+`worker/resampler.js`, `worker/live-analyser.js`, `worker/recorder-worker.js`,
+`worker/flac-encoder.js`, `worker/flac-worker.js`, `js/capture-worklet.js`, `js/microphone.js`,
+`js/live-session.js`, `js/take-recorder.js`, `js/peak-store.js`, and the controls in
+`pitch_monitor.js`. Everything that can run in Node is tested (`tests/*.test.mjs`); what has not been
+run is the page itself, on real devices (phase 1 and section 10.5).
 
 ### 10.5 Checks
 
