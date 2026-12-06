@@ -22,6 +22,8 @@ const PRECACHE = [
     "./icons/pitchmonitor-icon.svg",
     "./js/audio-source.js",
     "./js/icons.js",
+    "./js/microphone.js",
+    "./js/level-meter.js",
     "./js/fisheye.js",
     "./js/time-axis.js",
     "./js/time-chart.js",

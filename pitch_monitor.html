@@ -57,6 +57,19 @@
                 <input type="range" id="speed" class="form-range flex-grow-0 flex-shrink-1" aria-label="Playback speed">
                 <span id="speedValue" class="flex-grow-0 flex-shrink-0 mx-2"></span>
             </div>
+            <label id="outputDeviceSetting" class="setting ms-2 d-none" title="Where the recording plays">output
+                <select id="outputDevice"><option value="">Default</option></select>
+            </label>
+        </div>
+        <div class="d-flex flex-row align-items-center mb-2 mx-2">
+            <button id="record" class="button-label flex-grow-0 flex-shrink-0" disabled title="Record (not available yet)" aria-label="Record"></button>
+            <button id="stop" class="button-label flex-grow-0 flex-shrink-0 ms-2" disabled title="Stop (not available yet)" aria-label="Stop"></button>
+            <select id="inputDevice" class="device-select flex-grow-1 flex-shrink-1 ms-2" aria-label="Recording device"><option value="">Default</option></select>
+            <span id="inputFormat" class="flex-grow-0 flex-shrink-0 ms-2 text-nowrap"></span>
+        </div>
+        <div class="d-flex flex-row align-items-center mb-2 mx-2">
+            <button id="micToggle" class="button-label flex-grow-0 flex-shrink-0" aria-pressed="false" title="Live monitoring" aria-label="Live monitoring"></button>
+            <canvas id="levelMeter" class="flex-grow-1 flex-shrink-1 ms-2" style="min-width: 0"></canvas>
         </div>
     </div>
 

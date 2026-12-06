@@ -14,7 +14,10 @@
 /* The icon-only file button, padded evenly like the one in the choir practice app. The Cancel button
    keeps the wider padding that suits its text. */
 #audio_input-label,
-#pause-label {
+#pause-label,
+#record,
+#stop,
+#micToggle {
     padding: 4px;
 }
 
@@ -172,4 +175,34 @@ audio {
     vertical-align: top;
     border-color: var(--bs-primary);
     box-shadow: 0 0 0 0.2rem rgba(var(--bs-primary-rgb), 0.35);
+}
+
+/* The recording and output device menus: styled like the other selects, and allowed to shrink. */
+.device-select,
+#outputDevice {
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    border: 1px solid var(--bs-border-color);
+    border-radius: 4px;
+    padding: 1px 4px;
+    min-width: 0;
+}
+
+#outputDevice {
+    max-width: 12rem;
+}
+
+#inputFormat {
+    font-variant-numeric: tabular-nums;
+}
+
+/* The player is unavailable while the microphone is open. */
+.inactive {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+#levelMeter {
+    color: var(--bs-body-color);
+    display: block;
 }

@@ -6,7 +6,11 @@
 // exactly the numbers a live run would have shown at each moment.
 
 import { AudioSource } from './js/audio-source.js';
-import { getFileOpenSvg, getPlaySvg, getPauseSvg } from './js/icons.js';
+import {
+    getFileOpenSvg, getPlaySvg, getPauseSvg, getRecordSvg, getStopSvg, getMicSvg, getEmptyMicSvg,
+} from './js/icons.js';
+import { Microphone, listDevices } from './js/microphone.js';
+import { LevelMeter } from './js/level-meter.js';
 import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
 import { trackEnsemble } from './worker/ensemble-pipeline.js';
@@ -41,6 +45,14 @@ const elements = {
     progress: document.getElementById('progress'),
     currentTime: document.getElementById('currentTime'),
     totalTime: document.getElementById('totalTime'),
+    outputSetting: document.getElementById('outputDeviceSetting'),
+    outputDevice: document.getElementById('outputDevice'),
+    record: document.getElementById('record'),
+    stop: document.getElementById('stop'),
+    inputDevice: document.getElementById('inputDevice'),
+    inputFormat: document.getElementById('inputFormat'),
+    micToggle: document.getElementById('micToggle'),
+    meter: document.getElementById('levelMeter'),
     speed: document.getElementById('speed'),
     speedValue: document.getElementById('speedValue'),
     key: document.getElementById('key'),
@@ -62,6 +74,9 @@ const elements = {
 const ICON_SIZE_PX = 24;
 elements.inputLabel.innerHTML = getFileOpenSvg(ICON_SIZE_PX);
 elements.pauseLabel.innerHTML = getPlaySvg(ICON_SIZE_PX);
+elements.record.innerHTML = getRecordSvg(ICON_SIZE_PX);
+elements.stop.innerHTML = getStopSvg(ICON_SIZE_PX);
+elements.micToggle.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
 
 elements.version.textContent = VERSION;
 
@@ -135,6 +150,7 @@ function alertUser(message, variant = 'danger', id = null, onClosed = null) {
 function setLoading(loading) {
     elements.inputLabel.classList.toggle('d-none', loading);
     elements.cancel.classList.toggle('d-none', !loading);
+    elements.micToggle.disabled = loading;
 }
 
 function setProgress(fraction, label) {
@@ -189,6 +205,7 @@ function clearDebugInfo() {
 
 async function analyse(file) {
     if (analysing || decoding) { return; }
+    stopLive();
 
     if (session) {
         session.source.dispose();
@@ -475,6 +492,133 @@ function formatDuration(seconds) {
     const rest = seconds - 60 * minutes;
     return `${minutes}:${rest.toFixed(1).padStart(4, '0')}`;
 }
+
+// --- microphone and devices -----------------------------------------------------------------
+
+const meter = new LevelMeter(elements.meter);
+let microphone = null;
+let opening = false;
+let meterFrame = 0;
+
+/** The microphone and speaker menus. Names only appear once the user has granted microphone access. */
+async function refreshDevices() {
+    const { inputs, outputs } = await listDevices();
+    fillDeviceMenu(elements.inputDevice, inputs, 'Microphone');
+    fillDeviceMenu(elements.outputDevice, outputs, 'Speaker');
+}
+
+function fillDeviceMenu(menu, devices, fallbackName) {
+    const chosen = menu.value;
+    menu.replaceChildren(new Option('Default', ''));
+    devices.forEach((device, index) => {
+        menu.appendChild(new Option(device.label || `${fallbackName} ${index + 1}`, device.deviceId));
+    });
+    // A device that has gone away leaves the menu on the default.
+    menu.value = devices.some((device) => device.deviceId === chosen) ? chosen : '';
+}
+
+function showInputFormat() {
+    if (!microphone) { elements.inputFormat.textContent = ''; return; }
+    const channels = microphone.channels === 2 ? 'stereo' : 'mono';
+    const { deviceRate, contextRate } = microphone;
+    elements.inputFormat.textContent = deviceRate && deviceRate !== contextRate
+        ? `${deviceRate} Hz (context ${contextRate} Hz) \u00b7 ${channels}`
+        : `${deviceRate ?? contextRate} Hz \u00b7 ${channels}`;
+}
+
+function drawMeter() {
+    if (!microphone) { return; }
+    meter.update(microphone.readPeaks());
+    meterFrame = requestAnimationFrame(drawMeter);
+}
+
+/** Open the microphone and start the level meter. Must run from the click that asked for it. */
+async function startLive() {
+    if (microphone || opening || analysing || decoding) { return; }
+    opening = true;
+    elements.micToggle.disabled = true;
+    const candidate = new Microphone();
+    try {
+        await candidate.open(elements.inputDevice.value);
+    } catch (error) {
+        opening = false;
+        elements.micToggle.disabled = false;
+        alertUser(microphoneError(error));
+        return;
+    }
+    opening = false;
+    elements.micToggle.disabled = false;
+    microphone = candidate;
+    microphone.onLost = (reason) => {
+        stopLive();
+        alertUser(`Live monitoring stopped: ${reason}.`, 'warning');
+    };
+
+    // The playback is unavailable while the microphone is open, and would feed back into it.
+    elements.audio.pause();
+    elements.player.classList.add('inactive');
+    elements.micToggle.innerHTML = getMicSvg(ICON_SIZE_PX);
+    elements.micToggle.setAttribute('aria-pressed', 'true');
+    meter.setChannels(microphone.channels);
+    meter.resetMaxima();
+    showInputFormat();
+    debugInfo(`microphone open: ${elements.inputFormat.textContent}`);
+    drawMeter();
+    // Device names are only available now that access has been granted.
+    refreshDevices();
+}
+
+/** Close the microphone. The meter keeps its maxima until the next session. */
+function stopLive() {
+    if (!microphone) { return; }
+    cancelAnimationFrame(meterFrame);
+    microphone.onLost = null;
+    microphone.close();
+    microphone = null;
+    meter.clearLevels();
+    elements.player.classList.remove('inactive');
+    elements.micToggle.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
+    elements.micToggle.setAttribute('aria-pressed', 'false');
+    showInputFormat();
+}
+
+function microphoneError(error) {
+    switch (error.name) {
+        case 'NotAllowedError': return 'Microphone access was refused. Allow it in the browser settings.';
+        case 'NotFoundError': return 'No microphone was found.';
+        case 'OverconstrainedError': return 'The chosen microphone is not available.';
+        case 'NotReadableError': return 'The microphone is in use by another application.';
+        default: return `Could not open the microphone: ${error.message || error.name}`;
+    }
+}
+
+elements.micToggle.addEventListener('click', () => {
+    if (microphone) { stopLive(); } else { startLive(); }
+});
+
+// A different microphone takes effect immediately in a live session.
+elements.inputDevice.addEventListener('change', () => {
+    if (!microphone) { return; }
+    stopLive();
+    startLive();
+});
+
+// Output device: Safari has no setSinkId, so the menu stays hidden there.
+if (typeof HTMLMediaElement.prototype.setSinkId === 'function') {
+    elements.outputSetting.classList.remove('d-none');
+    elements.outputDevice.addEventListener('change', async () => {
+        try {
+            await elements.audio.setSinkId(elements.outputDevice.value);
+        } catch (error) {
+            elements.outputDevice.value = '';
+            elements.audio.setSinkId('').catch(() => {});
+            alertUser(`Could not use that output device: ${error.message || error.name}`);
+        }
+    });
+}
+
+navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+refreshDevices();
 
 // --- wiring ---------------------------------------------------------------------------------
 
