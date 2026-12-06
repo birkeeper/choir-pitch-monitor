@@ -181,7 +181,7 @@ if (process.env.LIBFLAC) {
     const Flac = createRequire(import.meta.url)(process.env.LIBFLAC);
     await new Promise((resolve) => { if (Flac.isReady()) { resolve(); } else { Flac.on('ready', resolve); } });
     const bytes = new Uint8Array(await flacFile.arrayBuffer());
-    const decoder = Flac.create_libflac_decoder(false);
+    const decoder = Flac.create_libflac_decoder(true);
     let position = 0;
     const channelData = [[], []];
     const errors = [];
@@ -202,7 +202,7 @@ if (process.env.LIBFLAC) {
         false,
     );
     Flac.FLAC__stream_decoder_process_until_end_of_stream(decoder);
-    Flac.FLAC__stream_decoder_finish(decoder);
+    if (!Flac.FLAC__stream_decoder_finish(decoder)) { errors.push('MD5 signature mismatch'); }
     Flac.FLAC__stream_decoder_delete(decoder);
     let exact = errors.length === 0 && channelData[0].length === total;
     for (let i = 0; exact && i < total; i++) {

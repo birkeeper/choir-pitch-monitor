@@ -47,6 +47,7 @@ const PRECACHE = [
     "./worker/recorder-worker.js",
     "./worker/flac-worker.js",
     "./worker/flac-encoder.js",
+    "./worker/md5.js",
     "./libraries/tfjs/tfjs.js",
     "./model/distill04_salience_tfjs/model.json",
     "./model/distill04_salience_tfjs/group1-shard1of1.bin",

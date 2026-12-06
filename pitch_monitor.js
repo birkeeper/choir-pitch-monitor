@@ -63,6 +63,7 @@ const elements = {
     micToggle: document.getElementById('micToggle'),
     download: document.getElementById('download'),
     downloadName: document.getElementById('downloadName'),
+    downloadRow: document.getElementById('downloadRow'),
     meter: document.getElementById('levelMeter'),
     speed: document.getElementById('speed'),
     speedValue: document.getElementById('speedValue'),
@@ -695,8 +696,7 @@ function renderControls() {
     // The player is unavailable while audio is being taken in: it would feed back into the microphone.
     elements.player.classList.toggle('inactive', state === 'live' || recording);
 
-    elements.download.classList.toggle('d-none', state !== 'stopped' || !take);
-    elements.downloadName.classList.toggle('d-none', state !== 'stopped' || !take);
+    elements.downloadRow.classList.toggle('d-none', state !== 'stopped' || !take);
     elements.download.disabled = flacBusy || busy;
 }
 

@@ -5,6 +5,8 @@
 
 import { createRequire } from 'node:module';
 import { FlacEncoder, BLOCK_SIZE } from '../worker/flac-encoder.js';
+import { Md5 } from '../worker/md5.js';
+import { createHash } from 'node:crypto';
 
 const libraryPath = process.env.LIBFLAC;
 if (!libraryPath) { console.error('set LIBFLAC to libflacjs/dist/libflac.js'); process.exit(2); }
@@ -27,7 +29,9 @@ function encodeAll(samples, rate, channels) {
         const n = Math.min(BLOCK_SIZE, frames - at);
         parts.push(encoder.encode(samples.subarray(at * channels, (at + n) * channels)));
     }
-    parts[0] = encoder.header(frames);
+    const md5 = new Md5();
+    md5.update(new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength));
+    parts[0] = encoder.header(frames, md5.digest());
     const total = parts.reduce((sum, part) => sum + part.length, 0);
     const file = new Uint8Array(total);
     let offset = 0;
@@ -36,7 +40,7 @@ function encodeAll(samples, rate, channels) {
 }
 
 function decodeAll(file) {
-    const decoder = Flac.create_libflac_decoder(false);
+    const decoder = Flac.create_libflac_decoder(true);
     let position = 0;
     const channelData = [];
     let info = null;
@@ -61,8 +65,9 @@ function decodeAll(file) {
     );
     if (status !== 0) { return { errors: [`init failed ${status}`] }; }
     Flac.FLAC__stream_decoder_process_until_end_of_stream(decoder);
-    Flac.FLAC__stream_decoder_finish(decoder);
+    const md5Matches = Flac.FLAC__stream_decoder_finish(decoder);   // false if the signature does not match
     Flac.FLAC__stream_decoder_delete(decoder);
+    if (!md5Matches) { errors.push('MD5 signature mismatch'); }
     return { channelData, info, errors };
 }
 
@@ -85,6 +90,17 @@ function roundTrip(name, samples, rate, channels) {
             && info.bitsPerSample === 16 && info.total_samples === frames,
             JSON.stringify({ r: info.sampleRate, c: info.channels, b: info.bitsPerSample, t: info.total_samples }));
     }
+}
+
+for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 100000]) {
+    const bytes = Uint8Array.from({ length }, (_, i) => (i * 31 + 7) & 0xff);
+    const md5 = new Md5();
+    md5.update(bytes.subarray(0, length >> 1));       // in two pieces
+    md5.update(bytes.subarray(length >> 1));
+    const mine = Buffer.from(md5.digest()).toString('hex');
+    const reference = createHash('md5').update(bytes).digest('hex');
+    if (mine !== reference) { failures++; }
+    console.log(`${mine === reference ? 'ok  ' : 'FAIL'} md5 of ${length} bytes`);
 }
 
 const random = lcg(3);
@@ -115,6 +131,7 @@ roundTrip('exactly one block', choir(BLOCK_SIZE, 2, 44100), 44100, 2);
 roundTrip('white noise at full scale', Int16Array.from({ length: 2 * 9000 }, () => Math.round((random() - 0.5) * 65535)), 48000, 2);
 roundTrip('extremes: alternating -32768 and 32767', Int16Array.from({ length: 2 * 9000 }, (_, i) => (i % 2 ? 32767 : -32768)), 48000, 2);
 roundTrip('opposite channels at full scale (side needs 17 bits)', Int16Array.from({ length: 2 * 9000 }, (_, i) => ((i >> 1) % 7 === 0 ? 0 : (i % 2 ? 32767 : -32768))), 48000, 2);
+roundTrip('mono, 300 s: frame numbers need 2 and 3 bytes', choir(48000 * 300, 1, 48000), 48000, 1);
 roundTrip('rate 96000', choir(30000, 1, 96000), 96000, 1);
 
 process.exit(failures ? 1 : 0);

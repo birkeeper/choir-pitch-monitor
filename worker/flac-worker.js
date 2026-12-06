@@ -5,6 +5,7 @@
 // {type:'DONE', bytes}, {type:'ERROR', message} (or {type:'CANCELLED'}).
 
 import { FlacEncoder, BLOCK_SIZE } from './flac-encoder.js';
+import { Md5 } from './md5.js';
 
 let cancelled = false;
 
@@ -41,6 +42,7 @@ async function encode(wavName, flacName) {
         output.truncate(0);
 
         const encoder = new FlacEncoder(rate, channels);
+        const md5 = new Md5();
         output.write(encoder.header(frames), { at: 0 });
         let written = 42;
         let lastReport = 0;
@@ -49,6 +51,7 @@ async function encode(wavName, flacName) {
             if (cancelled) { throw new Error('cancelled'); }
             const count = Math.min(readFrames, frames - start);
             const bytes = await file.slice(44 + start * channels * 2, 44 + (start + count) * channels * 2).arrayBuffer();
+            md5.update(new Uint8Array(bytes));      // the WAV's samples are little-endian, as the signature wants
             const samples = new Int16Array(bytes);
             for (let done = 0; done < count; done += BLOCK_SIZE) {
                 const n = Math.min(BLOCK_SIZE, count - done);
@@ -65,7 +68,7 @@ async function encode(wavName, flacName) {
             }
         }
         // The stream info now knows the smallest and largest frame.
-        output.write(encoder.header(frames), { at: 0 });
+        output.write(encoder.header(frames, md5.digest()), { at: 0 });
         output.flush();
         return written;
     } finally {
