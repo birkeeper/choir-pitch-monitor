@@ -178,17 +178,13 @@ audio {
 }
 
 /* The recording and output device menus: styled like the other selects, and allowed to shrink. */
-.device-select,
-#outputDevice {
+.device-select{
     background: var(--bs-body-bg);
     color: var(--bs-body-color);
     border: 1px solid var(--bs-border-color);
     border-radius: 4px;
     padding: 1px 4px;
     min-width: 0;
-}
-
-#outputDevice {
     max-width: 12rem;
 }
 
@@ -206,5 +202,5 @@ audio {
     color: var(--bs-body-color);
     display: block;
     width: 100%;
-    max-width: 100px;
+    max-width: 200px;
 }
