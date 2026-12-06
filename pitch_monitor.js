@@ -19,6 +19,7 @@ import {
     Take, openTakeFile, removeStaleTakeFiles, TAKE_WAV, TAKE_FLAC,
 } from './js/take-recorder.js';
 import { LevelMeter } from './js/level-meter.js';
+import { keepScreenOn } from './js/wake-lock.js';
 import { defaultTakeName, cleanFileName } from './js/file-name.js';
 import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
@@ -652,6 +653,8 @@ function setState(next) {
     state = next;
     // While audio is being taken in, the charts show the newest two minutes; otherwise the playhead's.
     axis.setLive(next === 'live' || next === 'recording');
+    // The screen stays on while the microphone is in use (a locked phone stops the microphone).
+    keepScreenOn(next === 'live' || next === 'recording');
     renderControls();
 }
 

@@ -28,6 +28,7 @@ const PRECACHE = [
     "./js/live-session.js",
     "./js/peak-store.js",
     "./js/file-name.js",
+    "./js/wake-lock.js",
     "./js/take-recorder.js",
     "./js/fisheye.js",
     "./js/time-axis.js",
