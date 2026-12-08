@@ -10,6 +10,9 @@
 import { LIVE_CAPTURE_BLOCK_FRAMES } from '../constants.js';
 
 const FFT_SIZE = 1024;
+// A larger buffer in the context gives the audio thread room to absorb a stall without dropping input.
+// Nothing is played, so the added latency costs nothing but a slightly later live display.
+const LATENCY_HINT = 'playback';
 const WORKLET_URL = new URL('./capture-worklet.js', import.meta.url).href;
 
 /** The audio input and output devices, with names once the user has granted microphone access. */
@@ -49,7 +52,7 @@ export class Microphone {
      * @param {string} [deviceId] empty for the system default
      */
     async open(deviceId = '') {
-        let context = new window.AudioContext();
+        let context = new window.AudioContext({ latencyHint: LATENCY_HINT });
         context.resume().catch(() => {});
 
         try {
@@ -104,7 +107,7 @@ export class Microphone {
     async #tryContext(rate) {
         let candidate = null;
         try {
-            candidate = new window.AudioContext({ sampleRate: rate });
+            candidate = new window.AudioContext({ sampleRate: rate, latencyHint: LATENCY_HINT });
             const running = await Promise.race([
                 candidate.resume().then(() => candidate.state === 'running'),
                 new Promise((resolve) => setTimeout(() => resolve(false), 500)),
