@@ -113,7 +113,8 @@ export class LevelMeter {
         context.textAlign = 'center';
         for (const tick of TICKS) {
             context.fillRect(x(tick) - 0.5, scaleTop - 2, 1, 3);
-            context.fillText(String(tick), x(tick), scaleTop + 9);
+            // The label of the lowest tick would sit half outside the canvas.
+            if (tick > DB_MIN) { context.fillText(String(tick), x(tick), scaleTop + 9); }
         }
         context.globalAlpha = 1;
     }

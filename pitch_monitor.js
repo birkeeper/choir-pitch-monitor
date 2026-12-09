@@ -42,6 +42,7 @@ const VERSION = self.APP_VERSION;
 const elements = {
     version: document.getElementById('version'),
     alerts: document.getElementById('alertPlaceholder'),
+    toasts: document.getElementById('toastContainer'),
     input: document.getElementById('audio_input'),
     inputLabel: document.getElementById('audio_input-label'),
     cancel: document.getElementById('cancel'),
@@ -237,7 +238,9 @@ function clearDebugInfo() {
 
 async function analyse(file) {
     if (analysing || decoding || changing || state === 'recording' || state === 'paused') { return; }
-    if (!confirmReplaceTake()) { return; }
+    if (!(await confirmReplaceTake())) { return; }
+    // The question took time: another action may have started in the meantime.
+    if (analysing || decoding || changing || state === 'recording' || state === 'paused') { return; }
     leaveMicrophone();
 
     if (session) {
@@ -703,10 +706,69 @@ function renderControls() {
     elements.download.disabled = flacBusy || busy;
 }
 
+let replaceToast = null;         // the toast asking about replacing a take, while it is on show
+
+/**
+ * Ask in a toast whether to replace the finished take that was never downloaded. Resolves true when
+ * Replace is chosen; closing the toast or choosing Cancel resolves false. The toast stays until it is
+ * answered. Only one is shown at a time: a second question is answered "no" at once.
+ * @returns {Promise<boolean>}
+ */
+function askReplaceTake() {
+    if (replaceToast) { return Promise.resolve(false); }
+    return new Promise((resolve) => {
+        const element = document.createElement('div');
+        element.className = 'toast align-items-center';
+        element.setAttribute('role', 'alert');
+        element.setAttribute('aria-live', 'assertive');
+        element.setAttribute('aria-atomic', 'true');
+        const row = document.createElement('div');
+        row.className = 'd-flex';
+        const body = document.createElement('div');
+        body.className = 'toast-body';
+        const text = document.createElement('div');
+        text.textContent = 'The recording has not been downloaded. Replace it?';
+        const buttons = document.createElement('div');
+        buttons.className = 'mt-2 pt-2 border-top';
+        const replace = document.createElement('button');
+        replace.type = 'button';
+        replace.className = 'btn btn-primary btn-sm me-2';
+        replace.textContent = 'Replace';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn btn-secondary btn-sm';
+        cancel.textContent = 'Cancel';
+        buttons.append(replace, cancel);
+        body.append(text, buttons);
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn-close me-2 m-auto';
+        close.setAttribute('data-bs-dismiss', 'toast');
+        close.setAttribute('aria-label', 'Cancel');
+        row.append(body, close);
+        element.appendChild(row);
+        elements.toasts.appendChild(element);
+
+        const toast = new bootstrap.Toast(element, { autohide: false });
+        let answer = false;
+        replaceToast = toast;
+        replace.addEventListener('click', () => { answer = true; toast.hide(); });
+        cancel.addEventListener('click', () => toast.hide());
+        element.addEventListener('hidden.bs.toast', () => {
+            replaceToast = null;
+            toast.dispose();
+            element.remove();
+            resolve(answer);
+        });
+        toast.show();
+        replace.focus();
+    });
+}
+
 /** A finished take that was never downloaded is not thrown away without asking. */
-function confirmReplaceTake() {
+async function confirmReplaceTake() {
     if (!take || take.downloaded) { return true; }
-    return window.confirm('The recording has not been downloaded. Replace it?');
+    return askReplaceTake();
 }
 
 /** Leave the microphone and any take, for a file to be loaded. */
@@ -904,7 +966,7 @@ async function stopLiveSession() {
 async function startSession(record) {
     const wasOpen = microphone !== null;
     const opened = openMicrophone();
-    if (!confirmReplaceTake()) {
+    if (!(await confirmReplaceTake())) {
         if ((await opened) && !wasOpen) { closeMicrophone(); }
         return;
     }
@@ -962,23 +1024,61 @@ elements.downloadName.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') { elements.download.click(); }
 });
 
+/** The FLAC file as a download through the browser: it chooses the name when one exists already. */
+function downloadThroughLink(file, name) {
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(file);
+    link.href = url;
+    link.download = `${name}.flac`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+/**
+ * Ask where to save the file, with the Save As dialog of the browser (Chrome and Edge on a computer),
+ * which asks before it replaces a file of the same name. Returns the file handle, null if there is no
+ * such dialog (the caller then downloads through a link), or false if the dialog was cancelled. It has
+ * to be called straight from the click: the dialog is refused once the FLAC has been made.
+ */
+async function askWhereToSave(name) {
+    if (typeof window.showSaveFilePicker !== 'function') { return null; }
+    try {
+        return await window.showSaveFilePicker({
+            suggestedName: `${name}.flac`,
+            types: [{ description: 'FLAC audio', accept: { 'audio/flac': ['.flac'] } }],
+        });
+    } catch (error) {
+        return error.name === 'AbortError' ? false : null;
+    }
+}
+
 elements.download.addEventListener('click', async () => {
     if (!take || flacBusy) { return; }
+    // What was typed, cleaned; shown back so that the field says what the file is called.
+    const name = cleanFileName(elements.downloadName.value, defaultTakeName(session?.startedAt));
+    elements.downloadName.value = name;
     flacBusy = true;
     renderControls();
     try {
+        const handle = await askWhereToSave(name);
+        if (handle === false) { return; }
         take.flac ??= await encodeFlac();
-        const link = document.createElement('a');
-        const url = URL.createObjectURL(take.flac);
-        link.href = url;
-        // What was typed, cleaned; shown back so that the field says what the file is called.
-        const name = cleanFileName(elements.downloadName.value, defaultTakeName(session?.startedAt));
-        elements.downloadName.value = name;
-        link.download = `${name}.flac`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        if (handle) {
+            const writable = await handle.createWritable();
+            try {
+                await writable.write(take.flac);
+                await writable.close();
+            } catch (error) {
+                await writable.abort().catch(() => {});
+                throw error;
+            }
+            // The name may have been changed in the dialog.
+            elements.downloadName.value = cleanFileName(handle.name, name);
+        } else {
+            downloadThroughLink(take.flac, name);
+        }
         take.downloaded = true;
         setProgress(1, 'done');
     } catch (error) {
