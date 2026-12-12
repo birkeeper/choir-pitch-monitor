@@ -98,8 +98,10 @@ export class Microphone {
         const onPage = typeof window.MediaStreamTrackProcessor === 'function';
         if (!onPage) {
             worker.postMessage({ type: 'PROBE' });
-            const answer = await reply(worker, START_TIMEOUT_MS, { type: 'PROBE', processor: false });
-            if (!answer.processor) { throw unsupported('no MediaStreamTrackProcessor'); }
+            const answer = await reply(worker, START_TIMEOUT_MS, { type: 'TIMEOUT' });
+            if (answer.type === 'TIMEOUT') { throw unsupported('the capture worker did not answer'); }
+            if (answer.type === 'ERROR') { throw unsupported(`the capture worker failed to load: ${answer.message}`); }
+            if (!answer.processor) { throw unsupported('no MediaStreamTrackProcessor on the page or in a worker'); }
         }
 
         this.#stream = await navigator.mediaDevices.getUserMedia({

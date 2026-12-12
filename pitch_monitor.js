@@ -631,6 +631,7 @@ async function openMicrophone() {
     try {
         await candidate.open(elements.inputDevice.value);
     } catch (error) {
+        debugInfo(`microphone not opened: ${error.name}: ${error.message}`);
         alertUser(microphoneError(error));
         return false;
     }

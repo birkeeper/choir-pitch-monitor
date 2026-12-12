@@ -32,7 +32,7 @@ async function start({ readable, track: given, channels, blockFrames, maxBufferS
         try {
             stream = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
         } catch (error) {
-            post({ type: 'UNSUPPORTED', reason: error.message || String(error) });
+            post({ type: 'UNSUPPORTED', reason: `the processor refused the audio track: ${error.message || String(error)}` });
             return;
         }
     }
