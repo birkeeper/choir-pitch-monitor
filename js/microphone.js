@@ -1,19 +1,29 @@
 // Opening a microphone, reading its level and capturing its audio.
 //
-// The track is read with a MediaStreamTrackProcessor in a worker (capture-worker.js), which posts
-// interleaved blocks to `onBlock` and the level for the meter. No AudioContext is involved: the
-// hand-off into WebAudio lost whole 10 ms chunks on Windows. The chunks carry their capture time, so
-// audio that is lost anyway is found, filled with silence and reported with the block.
+// A worker (capture-worker.js) turns the audio into interleaved blocks for `onBlock`, and the level
+// for the meter. It is fed in one of two ways (`source`):
 //
-// Chrome and Edge only have the processor on the page, so its readable stream is sent to the worker.
-// Safari only has it in a worker, so a clone of the track is sent and the processor is made there.
-// Firefox has neither and is not supported: open() refuses before asking for the microphone.
+// - 'track' (Chrome, Edge): a MediaStreamTrackProcessor, made on the page, whose readable stream is
+//   sent to the worker. No AudioContext is involved: the hand-off into WebAudio lost whole 10 ms
+//   chunks on Windows. The chunks carry their capture time, so audio that is lost anyway is found,
+//   filled with silence and reported with the block. The rate is the device's own.
+// - 'worklet' (Safari): Safari has the processor in a worker only, and for video only. A clone of
+//   the track is offered to it first, in case a later Safari takes audio; when it is refused, an
+//   AudioWorklet (capture-worklet.js) posts the audio straight to the same worker through a
+//   MessagePort. The rate is the context's. Lost audio cannot be found this way.
 //
-// `rate` is the rate the audio arrives at, which is the device's own: nothing is resampled.
+// Firefox has no processor at all and is not supported: open() refuses before asking for the
+// microphone.
 
 import { LIVE_CAPTURE_BLOCK_FRAMES } from '../constants.js';
 
 const CAPTURE_WORKER_URL = new URL('../worker/capture-worker.js', import.meta.url);
+const WORKLET_URL = new URL('./capture-worklet.js', import.meta.url).href;
+// A larger buffer in the context gives the audio thread room to absorb a stall without dropping input.
+// Nothing is played, so the added latency costs nothing but a slightly later live display.
+const LATENCY_HINT = 'playback';
+// Frames in a chunk of the worklet: 4 render quanta, about 10 ms, like a chunk of the track.
+const WORKLET_CHUNK_FRAMES = 512;
 // Chunks the processor may hold while the reader is busy (10 ms each in Chrome): 5 s of slack.
 const MAX_BUFFER_CHUNKS = 500;
 // How long the microphone has to deliver its first audio.
@@ -56,10 +66,15 @@ export async function listDevices() {
 
 export class Microphone {
     #stream = null;
+    #context = null;
     #worker = null;
     #peaks = [];
     #lost = false;
 
+    /** 'track' or 'worklet', once open: how the audio reaches the worker. */
+    source = '';
+    /** Why the track could not be used, when the source is 'worklet'. */
+    trackRefused = '';
     /** Number of channels the device delivers (1 or 2), once open. */
     channels = 0;
     /** The rate of the audio blocks, once open: the rate the audio arrives at. */
@@ -71,31 +86,38 @@ export class Microphone {
      * filled with silence in it ({offset, frames}, usually none).
      */
     onBlock = null;
-    /** Called when the device goes away (unplugged) or can no longer be read. */
+    /** Called when the device or the audio session goes away (unplugged, interrupted). */
     onLost = null;
 
     /**
-     * Open a microphone. Throws a 'CaptureUnsupportedError' in a browser that cannot read it this way
-     * (Firefox), before the user is asked for access.
+     * Open a microphone. Must be called from a user gesture: on Safari the context is created before
+     * the first await, which iOS requires. Throws a 'CaptureUnsupportedError' in a browser that cannot
+     * read it (Firefox), before the user is asked for access.
      *
      * @param {string} [deviceId] empty for the system default
      */
     async open(deviceId = '') {
+        const onPage = typeof window.MediaStreamTrackProcessor === 'function';
+        // Only the worklet needs it, but it cannot wait until that is known.
+        const context = onPage ? null : new window.AudioContext({ latencyHint: LATENCY_HINT });
+        context?.resume().catch(() => {});
         const worker = new Worker(CAPTURE_WORKER_URL, { type: 'module' });
         try {
-            await this.#start(worker, deviceId);
+            await this.#start(worker, deviceId, onPage, context);
         } catch (error) {
             worker.postMessage({ type: 'STOP' });
             worker.terminate();
             this.#stream?.getTracks().forEach((track) => track.stop());
             this.#stream = null;
+            context?.close().catch(() => {});
+            this.#context = null;
             throw error;
         }
+        if (this.source !== 'worklet') { context?.close().catch(() => {}); }
         this.#listen(worker);
     }
 
-    async #start(worker, deviceId) {
-        const onPage = typeof window.MediaStreamTrackProcessor === 'function';
+    async #start(worker, deviceId, onPage, context) {
         if (!onPage) {
             worker.postMessage({ type: 'PROBE' });
             const answer = await reply(worker, START_TIMEOUT_MS, { type: 'TIMEOUT' });
@@ -121,25 +143,66 @@ export class Microphone {
         this.deviceRate = settings.sampleRate ?? null;
 
         const start = { type: 'START', channels: this.channels, blockFrames: LIVE_CAPTURE_BLOCK_FRAMES };
+        const noAudio = { type: 'ERROR', message: 'no audio arrived from the microphone' };
+        let ready;
         if (onPage) {
             const processor = new window.MediaStreamTrackProcessor({ track, maxBufferSize: MAX_BUFFER_CHUNKS });
             worker.postMessage({ ...start, readable: processor.readable }, [processor.readable]);
+            ready = await reply(worker, START_TIMEOUT_MS, noAudio);
+            this.source = 'track';
         } else {
             // The clone is the worker's to stop.
             const clone = track.clone();
             try {
                 worker.postMessage({ ...start, track: clone, maxBufferSize: MAX_BUFFER_CHUNKS }, [clone]);
+                ready = await reply(worker, START_TIMEOUT_MS, noAudio);
+                this.source = 'track';
             } catch (error) {
                 clone.stop();
-                throw unsupported(`a track cannot be sent to a worker: ${error.message}`);
+                ready = { type: 'UNSUPPORTED', reason: `a track cannot be sent to a worker: ${error.message}` };
+            }
+            if (ready.type === 'UNSUPPORTED') {
+                this.trackRefused = ready.reason;
+                this.source = 'worklet';
+                await this.#startWorklet(worker, start, context);
+                ready = await reply(worker, START_TIMEOUT_MS, noAudio);
             }
         }
 
-        const ready = await reply(worker, START_TIMEOUT_MS, { type: 'ERROR', message: 'no audio arrived from the microphone' });
         if (ready.type === 'UNSUPPORTED') { throw unsupported(ready.reason); }
         if (ready.type !== 'READY') { throw new Error(ready.message || 'the microphone could not be read'); }
         this.rate = ready.rate;
         track.addEventListener('ended', () => this.#reportLost('the microphone was disconnected'));
+    }
+
+    /** Feed the worker from an AudioWorklet on `context`, through a MessagePort of their own. */
+    async #startWorklet(worker, start, context) {
+        this.#context = context;
+        await context.audioWorklet.addModule(WORKLET_URL);
+        const source = context.createMediaStreamSource(this.#stream);
+        const node = new AudioWorkletNode(context, 'capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+            channelCount: this.channels,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'discrete',
+            processorOptions: { channels: this.channels, chunkFrames: WORKLET_CHUNK_FRAMES },
+        });
+        const channel = new MessageChannel();
+        node.port.postMessage({ port: channel.port1 }, [channel.port1]);
+        worker.postMessage({ ...start, port: channel.port2, rate: context.sampleRate }, [channel.port2]);
+        // Nothing is played: the gain of zero only keeps the graph running in browsers that do not
+        // process unconnected nodes.
+        const silence = context.createGain();
+        silence.gain.value = 0;
+        source.connect(node);
+        node.connect(silence);
+        silence.connect(context.destination);
+        // Safari puts the context in 'interrupted' for a phone call or Siri.
+        context.addEventListener('statechange', () => {
+            if (context.state === 'interrupted') { this.#reportLost('the audio session was interrupted'); }
+        });
     }
 
     #listen(worker) {
@@ -190,5 +253,7 @@ export class Microphone {
         this.#peaks = [];
         this.#stream?.getTracks().forEach((track) => track.stop());
         this.#stream = null;
+        this.#context?.close().catch(() => {});
+        this.#context = null;
     }
 }

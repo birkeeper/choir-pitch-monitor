@@ -23,6 +23,7 @@ const PRECACHE = [
     "./js/audio-source.js",
     "./js/icons.js",
     "./js/microphone.js",
+    "./js/capture-worklet.js",
     "./js/level-meter.js",
     "./js/live-session.js",
     "./js/peak-store.js",

@@ -1,12 +1,17 @@
-// Reads the microphone track with a MediaStreamTrackProcessor and hands the audio to the page in
-// blocks (see capture-assembler.js). No AudioContext is involved, so the audio does not pass the
-// hand-off into WebAudio where it lost whole 10 ms chunks.
+// Takes in the microphone's audio and hands it to the page in blocks (see capture-assembler.js), with
+// the level for the meter. The audio comes from one of two sources; everything after is the same.
 //
-// Chrome and Edge only have the processor on the page: the page makes it and sends its readable
-// stream here. Safari only has it in a worker: the page sends a clone of the track and the processor
-// is made here. From then on both are read the same way.
+// - The track (Chrome, Edge): a MediaStreamTrackProcessor, made on the page, whose readable stream is
+//   sent here. No AudioContext is involved, so the audio does not pass the hand-off into WebAudio
+//   where it lost whole 10 ms chunks on Windows. A browser that has the processor in a worker only is
+//   sent a clone of the track instead, and the processor is made here.
+// - The worklet (Safari, whose processor takes video only): capture-worklet.js on the audio thread,
+//   which posts chunks straight here through a MessagePort. Their times come from the sample count,
+//   so audio lost before the worklet cannot be found on this source.
 //
-// In:  {type:'PROBE'}, {type:'START', readable | track, channels, blockFrames, maxBufferSize}, {type:'STOP'}
+// In:  {type:'PROBE'}
+//      {type:'START', readable | track | port, channels, blockFrames, maxBufferSize, rate (port only)}
+//      {type:'STOP'}
 // Out: {type:'PROBE', processor} whether this worker has a MediaStreamTrackProcessor
 //      {type:'READY', rate} at the first chunk, or {type:'UNSUPPORTED', reason}
 //      {type:'BLOCK', samples, gaps} (samples transferred), {type:'PEAKS', peaks}
@@ -19,50 +24,77 @@ const PEAK_INTERVAL_SECONDS = 0.02;
 
 let reader = null;
 let track = null;
+let port = null;
 let stopped = false;
 
-async function start({ readable, track: given, channels, blockFrames, maxBufferSize }) {
-    let stream = readable;
-    if (!stream) {
-        if (typeof MediaStreamTrackProcessor !== 'function') {
-            post({ type: 'UNSUPPORTED', reason: 'no MediaStreamTrackProcessor in a worker' });
-            return;
-        }
-        track = given;
-        try {
-            stream = new MediaStreamTrackProcessor({ track, maxBufferSize }).readable;
-        } catch (error) {
-            post({ type: 'UNSUPPORTED', reason: `the processor refused the audio track: ${error.message || String(error)}` });
-            return;
-        }
-    }
-
+function start({ readable, track: givenTrack, port: givenPort, rate, channels, blockFrames, maxBufferSize }) {
     const assembler = new CaptureAssembler({
         channels,
         blockFrames,
         onBlock: (block, gaps) => self.postMessage({ type: 'BLOCK', samples: block, gaps }, [block.buffer]),
     });
-    reader = stream.getReader();
     let ready = false;
     let sincePeaks = 0;
+    const take = (chunk) => {
+        assembler.push(chunk);
+        if (!ready) {
+            ready = true;
+            post({ type: 'READY', rate: assembler.rate });
+        }
+        sincePeaks += chunk.numberOfFrames;
+        if (sincePeaks >= PEAK_INTERVAL_SECONDS * assembler.rate) {
+            post({ type: 'PEAKS', peaks: assembler.takePeaks() });
+            sincePeaks = 0;
+        }
+    };
+
+    if (givenPort) {
+        port = givenPort;
+        // A chunk of the worklet in the shape of an AudioData, as far as the assembler uses one.
+        port.onmessage = (event) => {
+            if (stopped) { return; }
+            const { planes, frames, frame } = event.data;
+            take({
+                numberOfFrames: frames,
+                numberOfChannels: planes.length,
+                sampleRate: rate,
+                timestamp: (frame / rate) * 1e6,
+                copyTo: (destination, { planeIndex }) => destination.set(planes[planeIndex]),
+            });
+        };
+        return;
+    }
+
+    let stream = readable;
+    if (!stream) {
+        if (typeof MediaStreamTrackProcessor !== 'function') {
+            givenTrack.stop();
+            post({ type: 'UNSUPPORTED', reason: 'no MediaStreamTrackProcessor in a worker' });
+            return;
+        }
+        try {
+            stream = new MediaStreamTrackProcessor({ track: givenTrack, maxBufferSize }).readable;
+            track = givenTrack;
+        } catch (error) {
+            givenTrack.stop();
+            post({ type: 'UNSUPPORTED', reason: `the processor refused the audio track: ${error.message || String(error)}` });
+            return;
+        }
+    }
+    read(stream, take);
+}
+
+async function read(stream, take) {
+    reader = stream.getReader();
     try {
         for (;;) {
             const { value, done } = await reader.read();
             if (done) { break; }
             try {
-                assembler.push(value);
-                if (!ready) {
-                    ready = true;
-                    post({ type: 'READY', rate: assembler.rate });
-                }
-                sincePeaks += value.numberOfFrames;
+                take(value);
             } finally {
                 // Chrome stops delivering when chunks are kept open.
                 value.close();
-            }
-            if (sincePeaks >= PEAK_INTERVAL_SECONDS * assembler.rate) {
-                post({ type: 'PEAKS', peaks: assembler.takePeaks() });
-                sincePeaks = 0;
             }
         }
         if (!stopped) { post({ type: 'ENDED' }); }
@@ -83,5 +115,6 @@ self.onmessage = (event) => {
         stopped = true;
         reader?.cancel().catch(() => {});
         track?.stop();
+        port?.close();
     }
 };

@@ -233,6 +233,10 @@ function debugInfo(text) {
 /** Debug: the audio lost on the way in and filled with silence, so far in this session. */
 function debugGaps(session) {
     if (!DEBUG || !session) { return; }
+    if (microphone?.source === 'worklet') {
+        debugInfo('gaps: not detectable with the worklet');
+        return;
+    }
     const { count, frames } = session.gaps;
     const total = count ? ` (${((frames / session.rate) * 1000).toFixed(1)} ms in all)` : '';
     debugInfo(`gaps filled with silence: ${count}${total}`);
@@ -646,7 +650,8 @@ async function openMicrophone() {
         });
     };
     elements.inputFormat.textContent = describeFormat(microphone.rate, microphone.channels, microphone.deviceRate);
-    debugInfo(`microphone open: ${elements.inputFormat.textContent}`);
+    debugInfo(`microphone open (${microphone.source}): ${elements.inputFormat.textContent}`);
+    if (microphone.trackRefused) { debugInfo(`track not used: ${microphone.trackRefused}`); }
     // Device names are only available now that access has been granted.
     refreshDevices();
     return true;
