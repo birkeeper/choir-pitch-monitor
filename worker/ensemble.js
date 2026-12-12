@@ -15,20 +15,25 @@
 //
 // Two windows: the long one is fixed (KEY_FIT_LONG_SECONDS), the short one is the user's smoothness:
 //  - The long window decides the key and the semitone. Key and drift are chosen together among the
-//    keys the user selected. Every key offers the real peaks of its score within +/-KEY_FIT_JUMP of
-//    the current fit (a real peak, not the edge of the range, where the curve is still rising).
-//    Each is weighted by a Gaussian of how far its drift lies from a slow moving average of the
-//    drift, the key in effect is favoured by KEY_FIT_KEEP_BONUS, and the best wins. A jump is
-//    therefore read as a key change, and a slow drift can no longer creep a semitone away. This is
-//    why the keys must be selected: with every key allowed, the fit wanders off by semitones again.
+//    keys the user selected. Every key offers the real peaks of its score (a real peak, not the
+//    edge of the range, where the curve is still rising) whose drift lies anywhere within
+//    KEY_FIT_DRIFT_MIN..KEY_FIT_DRIFT_MAX. Peaks within KEY_FIT_JUMP of the drift before count
+//    KEY_FIT_STAY_BONUS times, and the best wins; when rivals score KEY_FIT_RIVAL_RATIO of it or
+//    more, the one nearest the drift before is taken (the key in effect counting KEY_FIT_KEEP_BONUS
+//    times nearer). Searching the whole range, rather than near the last fit, brings the drift back
+//    to the notes: whatever it read while people talked, it returns once notes sound again, and it
+//    can never settle a fourth or fifth away (those scales share 6 of 7 notes and lie outside the
+//    range). The bonus for staying keeps it from jumping a whole tone while the choir sings; the
+//    price is that a short burst of other notes (a second of piano) is not followed. This is also
+//    why the keys must be selected: with every key allowed, every semitone in the range would fit
+//    some key equally well.
 //  - The short window refines the drift: the real peak of its score within +/-KEY_FIT_JUMP of the
 //    long fit's drift, weighted the same way. The spread is measured over the short window too.
 // Until the long window is full, the short window works alone in the starting key: its first fit is
 // searched within +/-KEY_FIT_START_RANGE of pitch, later ones within +/-KEY_FIT_JUMP of the last.
 // The long window's first fit is searched within +/-KEY_FIT_START_RANGE of pitch as well. In both
 // first fits, a rival peak scoring KEY_FIT_RIVAL_RATIO of the best makes the semitone ambiguous, and
-// the candidate nearest to pitch is taken. Later, the key in effect is favoured over rivals by
-// KEY_FIT_KEEP_BONUS; no other keys are reported.
+// the candidate nearest to pitch is taken. Later long fits search the whole drift range, as above.
 //
 // Key changes: when the long fit changes key, the moment it happened is looked for among the onsets
 // of the notes in the long window (a note's first unmasked sample). The boundary is put at the
@@ -44,7 +49,7 @@ import {
     KEY_FIT_LONG_SECONDS, KEY_FIT_SMOOTHNESS_DEFAULT, KEY_FIT_HOP_FRAMES,
     KEY_FIT_TEMPLATE_WIDTH, KEY_FIT_START_RANGE, KEY_FIT_JUMP,
     KEY_FIT_RIVAL_RATIO, KEY_FIT_MIN_DETECTIONS_PER_FRAME,
-    KEY_FIT_MOVE_STD, KEY_FIT_REFERENCE_TAU, KEY_FIT_KEEP_BONUS,
+    KEY_FIT_MOVE_STD, KEY_FIT_KEEP_BONUS, KEY_FIT_DRIFT_MIN, KEY_FIT_DRIFT_MAX, KEY_FIT_STAY_BONUS,
 } from '../constants.js';
 
 const OCTAVE = 1200;
@@ -190,9 +195,6 @@ function medianInPlace(values, count) {
 }
 
 
-// Gain of the drift's moving average per fit, for a time constant of KEY_FIT_REFERENCE_TAU.
-const REFERENCE_GAIN = KEY_FIT_HOP_FRAMES / (KEY_FIT_REFERENCE_TAU * FRAME_RATE);
-
 /** Weight of a candidate whose drift lies `move` cents from the drift's moving average. */
 function moveWeight(move) {
     return Math.exp(-(move ** 2) / (2 * KEY_FIT_MOVE_STD ** 2));
@@ -225,7 +227,6 @@ export class EnsembleTracker {
     #startDrift = NaN;      // the latest short-window drift, while there is no long fit yet
     #fit = NaN;             // the long fit: drift + 100 * #offset, held while windows fail
     #offset = 0;            // semitones the music has modulated from the starting key
-    #reference = NaN;       // slow moving average of the long fit's drift
     #segments = [{ frame: -Infinity, offset: 0 }];   // the key in effect from each frame on
     #history = [];          // fits a key change can still revise: {index, frame, centre}
     #score = new Float64Array(OCTAVE);
@@ -393,7 +394,7 @@ export class EnsembleTracker {
     }
 
     /**
-     * The long window's fit of key and drift at `frame`. Updates #fit, #offset and #reference.
+     * The long window's fit of key and drift at `frame`. Updates #fit and #offset.
      *
      * @returns {number|null} the fit before, if the key changed; otherwise null
      */
@@ -423,22 +424,36 @@ export class EnsembleTracker {
             if (Number.isNaN(shift)) { return null; }
             this.#fit = shift;
             this.#offset = 0;
-            this.#reference = shift;
             return null;
         }
 
-        // Key and drift together: every selected key's real peaks near the current drift.
+        // Key and drift together: every selected key's real peaks whose drift lies in the range. One
+        // within KEY_FIT_JUMP of the drift before scores KEY_FIT_STAY_BONUS times its peak, so a
+        // jump has to win clearly: a scale a whole tone away shares 5 of 7 notes and outscored the
+        // right one now and then while the choir sang.
         const drift = this.#fit - 100 * this.#offset;
-        let best = null;
+        const candidates = [];
         for (const allowed of this.#allowed) {
             const step = stepTo(this.#offset, allowed);
-            const centre = this.#fit + 100 * step;
-            for (let shift = Math.ceil(centre - KEY_FIT_JUMP); shift <= centre + KEY_FIT_JUMP; shift++) {
+            const base = 100 * (this.#offset + step);
+            for (let candidate = Math.ceil(KEY_FIT_DRIFT_MIN); candidate <= KEY_FIT_DRIFT_MAX; candidate++) {
+                const shift = candidate + base;
                 if (!isPeak(shift)) { continue; }
-                const objective = at(shift) * moveWeight(shift - centre + drift - this.#reference)
-                    * (step === 0 ? KEY_FIT_KEEP_BONUS : 1);
-                if (best === null || objective > best.objective) { best = { objective, shift, step }; }
+                const stay = Math.abs(candidate - drift) <= KEY_FIT_JUMP ? KEY_FIT_STAY_BONUS : 1;
+                candidates.push({ drift: candidate, shift, step, score: at(shift) * stay });
             }
+        }
+        // The best wins; of rivals too close to call, the one nearest the drift before. A key change
+        // and a drift of 100 cents per semitone score exactly alike, so the rivals are judged on
+        // their scores alone and the drift decides: a modulation is read as one, not as a jump in
+        // the drift. The key in effect counts as KEY_FIT_KEEP_BONUS times nearer.
+        let top = 0;
+        for (const candidate of candidates) { top = Math.max(top, candidate.score); }
+        let best = null;
+        const distance = (candidate) => Math.abs(candidate.drift - drift) / (candidate.step === 0 ? KEY_FIT_KEEP_BONUS : 1);
+        for (const candidate of candidates) {
+            if (candidate.score < KEY_FIT_RIVAL_RATIO * top) { continue; }
+            if (best === null || distance(candidate) < distance(best)) { best = candidate; }
         }
         const previous = this.#fit;
         let changed = false;
@@ -447,7 +462,6 @@ export class EnsembleTracker {
             this.#offset += best.step;
             this.#fit = best.shift;
         }
-        this.#reference += REFERENCE_GAIN * (this.#fit - 100 * this.#offset - this.#reference);
         return changed ? previous : null;
     }
 

@@ -126,23 +126,35 @@ export const KEY_FIT_HOP_FRAMES = 17;                            // 0.197 s betw
 export const KEY_FIT_TEMPLATE_WIDTH = 20;  // cents width of each template note (sigK)
 export const KEY_FIT_START_RANGE = 100;    // cents; the choir is assumed to start within this of pitch (startK)
 export const KEY_FIT_JUMP = 50;            // cents; search range around the previous fit (jumpK)
-export const KEY_FIT_RIVAL_RATIO = 0.85;   // in a first fit, a rival scoring this fraction of the best is ambiguous (qK)
+export const KEY_FIT_RIVAL_RATIO = 0.85;   // a rival scoring this fraction of the best is ambiguous (qK)
 
 // Fewer samples in a window than this many per frame of the window: no fit (minDetK in the
 // script). The app feeds the tracker only the unmasked samples of confirmed pitch tracks; 0.5 means
 // on average half a sample per frame, e.g. a single steady voice for half of the window.
 export const KEY_FIT_MIN_DETECTIONS_PER_FRAME = 0.5;
 
+// The drift the long fit may report, in cents from pitch. Every long fit after the first searches
+// this whole range, so once notes sound again the drift returns to them, however far it wandered
+// while people talked (it used to search only +/-KEY_FIT_JUMP around the last fit and could stay a
+// fourth or fifth away for good). The range has to stay narrower than 500 cents: a scale shifted
+// by a fourth or fifth shares 6 of its 7 notes, so both of those shifts must fall outside it. It
+// has to be wide enough for real drift: about -200 cents was confirmed by piano on arcade_tja.
+export const KEY_FIT_DRIFT_MIN = -250;     // cents
+export const KEY_FIT_DRIFT_MAX = 100;      // cents
+// Within the range, a peak within KEY_FIT_JUMP of the drift before counts this many times its score,
+// so a jump needs a clear winner. Without it the drift jumped a whole tone (a scale sharing 5 of 7
+// notes) for seconds at a time while the choir sang; 1.2 and 1.5 made being.flac worse, 2 held it.
+export const KEY_FIT_STAY_BONUS = 2;
+
 // Songs that change key. Key and whole-semitone drift cannot be told apart within one window (a
 // key at drift d scores exactly as the key a semitone higher at d - 100), so the long fit chooses
-// key and drift together, among the keys the user selected, and only continuity of the drift
-// separates a modulation from a slip:
-// - every candidate is weighted by a Gaussian of how far its drift is from a slow moving average
-//   of the drift (time constant KEY_FIT_REFERENCE_TAU), so the drift cannot creep a semitone away
-//   in a passage that fits several keys (with a time constant of 2 s or less it did, on being.flac);
-// - the key in effect is favoured by KEY_FIT_KEEP_BONUS, so a key change needs a clear winner.
+// key and drift together, among the keys the user selected:
+// - the key in effect is favoured by KEY_FIT_KEEP_BONUS, so a key change needs a clear winner;
+// - candidates scoring KEY_FIT_RIVAL_RATIO of the best or more are too close to call, and the one
+//   nearest the drift before is taken.
+// The short window's refinement is weighted by a Gaussian of KEY_FIT_MOVE_STD on its distance from
+// the long fit.
 export const KEY_FIT_MOVE_STD = 25;        // cents, width of the Gaussian on the drift's move
-export const KEY_FIT_REFERENCE_TAU = 5;    // s
 export const KEY_FIT_KEEP_BONUS = 1.3;
 
 // --- Pitch tracks ---------------------------------------------------------------------------------
