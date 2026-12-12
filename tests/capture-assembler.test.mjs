@@ -1,6 +1,7 @@
 // node tests/capture-assembler.test.mjs
 // Runs worker/capture-assembler.js on stand-in AudioData chunks: a clean stream, a lost chunk, jitter,
-// slow clock drift, a mono track on stereo blocks, a long gap across blocks, and the peaks.
+// a single late timestamp, slow clock drift, a mono track on stereo blocks, a long gap across blocks,
+// and the peaks.
 
 import { CaptureAssembler } from '../worker/capture-assembler.js';
 
@@ -92,6 +93,32 @@ function channel0(blocks, channels = 2) {
 }
 
 {
+    // One chunk stamped 6 ms late with its audio on time (seen on Windows): not a gap.
+    const { blocks, gaps } = run({ count: 400, jitter: (i) => (i === 50 ? 6000 : 0) });
+    const left = channel0(blocks);
+    const exact = left.every((value, i) => Math.abs(value - i / 1e7) < 1e-9);
+    check('one late timestamp: no gap', gaps.length === 0, JSON.stringify(gaps));
+    check('one late timestamp: every sample in order', exact);
+}
+
+{
+    // Jitter of up to 4 ms either way on every chunk, at random: not a gap.
+    let seed = 1;
+    const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const { gaps } = run({ count: 2000, jitter: () => (random() - 0.5) * 8000 });
+    check('random jitter of ±4 ms: no gaps', gaps.length === 0, `${gaps.length} gaps`);
+}
+
+{
+    // A lost chunk while the timestamps jitter by ±2 ms: still found, about one chunk long.
+    let seed = 7;
+    const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const { gaps } = run({ count: 400, skip: [100], jitter: () => (random() - 0.5) * 4000 });
+    const ms = gaps.map((gap) => (gap.frames / RATE) * 1000);
+    check('lost chunk under jitter: one gap of about 10 ms', gaps.length === 1 && Math.abs(ms[0] - 10) <= 2, JSON.stringify(ms));
+}
+
+{
     // A timestamp clock 100 ppm fast: 36 ms over a minute, but never a jump.
     const { gaps } = run({ count: 6000, drift: 1e-4 });
     check('100 ppm clock drift over a minute: no gaps', gaps.length === 0, `${gaps.length} gaps`);
@@ -119,7 +146,9 @@ function channel0(blocks, channels = 2) {
 
 {
     const assembler = new CaptureAssembler({ channels: 2, blockFrames: BLOCK, onBlock: () => {} });
+    // The first chunk is held until the next arrives.
     assembler.push(chunk(1000, CHUNK, 0));
+    assembler.push(chunk(1000 + CHUNK, CHUNK, 10000));
     const peaks = assembler.takePeaks();
     const again = assembler.takePeaks();
     check('peaks: the highest magnitude per channel', Math.abs(peaks[0] - (1000 + CHUNK - 1) / 1e7) < 1e-9 && peaks[1] > 0.1);
