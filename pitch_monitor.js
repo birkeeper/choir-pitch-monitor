@@ -230,6 +230,14 @@ function debugInfo(text) {
     panel.textContent = debugLines.join('\n');
 }
 
+/** Debug: the audio lost on the way in and filled with silence, so far in this session. */
+function debugGaps(session) {
+    if (!DEBUG || !session) { return; }
+    const { count, frames } = session.gaps;
+    const total = count ? ` (${((frames / session.rate) * 1000).toFixed(1)} ms in all)` : '';
+    debugInfo(`gaps filled with silence: ${count}${total}`);
+}
+
 /** Start the panel afresh for a new recording. */
 function clearDebugInfo() {
     debugLines.length = 0;
@@ -584,6 +592,7 @@ function microphoneError(error) {
         case 'NotFoundError': return 'No microphone was found.';
         case 'OverconstrainedError': return 'The chosen microphone is not available.';
         case 'NotReadableError': return 'The microphone is in use by another application.';
+        case 'CaptureUnsupportedError': return 'Recording from a microphone needs Chrome, Edge or Safari.';
         default: return `Could not open the microphone: ${error.message || error.name}`;
     }
 }
@@ -867,6 +876,7 @@ function setLiveLabel(status = null) {
 async function pauseRecording() {
     const { file, frames } = await live.pause();
     stopMeter();
+    debugGaps(live);
     take = new Take(file, { rate: live.rate, channels: live.channels, frames });
     elements.audio.src = take.playbackUrl();
     // The playhead stays at the end of what is recorded, where the charts are looking; playing it
@@ -918,6 +928,7 @@ async function stopRecording() {
     const finished = live;
     const result = await finishOrGiveUp(finished);
     if (!result) { return; }
+    debugGaps(finished);
     closeMicrophone();
     take?.release();
     live = null;
@@ -947,6 +958,7 @@ async function stopLiveSession() {
     const finished = live;
     const result = await finishOrGiveUp(finished);
     if (!result) { return; }
+    debugGaps(finished);
     closeMicrophone();
     live = null;
     session.peaks = finished.store.toPeaks();

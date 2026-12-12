@@ -208,7 +208,7 @@ export const FISHEYE_MAGNIFICATION_MAX = 5;         // the slider runs from 1 to
 // them, up to the 142 that a window can hold (the same stride as analysing a file).
 export const LIVE_MIN_STRIDE_FRAMES = 22;
 
-// Frames of microphone audio per block posted from the capture worklet (85 ms at 48 kHz).
+// Frames of microphone audio per block posted from the capture worker (85 ms at 48 kHz).
 export const LIVE_CAPTURE_BLOCK_FRAMES = 4096;
 
 // The charts are redrawn from the live analysis at most this often.

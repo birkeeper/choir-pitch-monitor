@@ -36,6 +36,8 @@ export class LiveSession {
     #recordedFrames = 0;
     #finishing = null;            // {resolve, reject} while finish() waits for the worker's LIVE_DONE
 
+    /** Audio lost before it reached the page and filled with silence: how often, and how many frames. */
+    gaps = { count: 0, frames: 0 };
     /** Frames of salience received and tracked so far. */
     frames = 0;
     /** Frames that are final but not yet analysed, as the worker last reported. */
@@ -80,11 +82,15 @@ export class LiveSession {
         }
         this.#worker.onmessage = (event) => this.#onMessage(event.data);
         this.#worker.postMessage({ type: 'LIVE_START', inputRate: this.rate, channels: this.channels });
-        this.#microphone.onBlock = (block) => this.#onBlock(block);
+        this.#microphone.onBlock = (block, gaps) => this.#onBlock(block, gaps);
     }
 
-    #onBlock(block) {
+    #onBlock(block, gaps) {
         if (this.#paused || this.#ended) { return; }
+        for (const gap of gaps ?? []) {
+            this.gaps.count++;
+            this.gaps.frames += gap.frames;
+        }
         this.#recordedFrames += block.length / this.channels;
         // The disk gets a 16-bit copy; the worker gets the float block itself.
         this.#recorder?.write(toInt16(block));
