@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the drift Viterbi works</title>
+<meta name="claude:search" content="An explainer of a Viterbi tracker that follows a choir's key and pitch drift. Step through a small trellis hop by hop and watch survivor paths, the live readout and the trace-back that rewrites recent history. Diagrams show the transition costs and why a twin state a semitone away cannot win. Also called a hidden Markov model or trellis decoder walkthrough.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Spectral:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--mute:light-dark(#62606b,#a3a1b3);--line:light-dark(#dedde6,#2b2d40);--panel:light-dark(#f3f3f8,#161829);--k3:light-dark(#1d2bd8,#8a94ff);--k2:light-dark(#b0186a,#ff74b9);--acc:light-dark(#e8590c,#ff9b5e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:600;line-height:1.05;margin:0 0 .4em}
+h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(24px,3vw,32px)}
+h3{font-size:17px;margin:0 0 .3em}
+p{max-width:68ch;margin:0 0 .8em}
+.lede{font-size:18px;color:var(--mute);max-width:72ch}
+.k3{color:var(--k3);font-weight:600}.k2{color:var(--k2);font-weight:600}.acc{color:var(--acc);font-weight:600}
+.hero{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(0,1fr);gap:24px;align-items:start;margin-top:20px}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.scroll{overflow-x:auto}
+#trellis{display:block;width:100%;min-width:620px;height:auto}
+.panel{background:var(--panel);border-radius:10px;padding:18px}
+.big{font-family:Spectral,Georgia,serif;font-size:30px;line-height:1.1;margin:.1em 0 .3em}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+button{font:600 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input[type=range]{flex:1 1 180px;accent-color:var(--acc);min-height:44px}
+.phase{display:inline-block;font-size:14px;font-weight:600;padding:2px 10px;border-radius:99px;background:var(--bg);margin-bottom:8px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:12px 0 0;font-size:15px}
+dt{color:var(--mute)}dd{margin:0}
+.note{font-size:14px;color:var(--mute);margin-top:8px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px 40px}
+.alt{background:var(--panel)}
+svg text{font-family:Inter,system-ui,sans-serif}
+.steps{display:grid;gap:10px;margin:12px 0 0;padding:0;list-style:none}
+.steps li{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;align-items:start}
+.steps b.n{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td,th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>How the drift Viterbi works</h1>
+<p class="lede">Every 0.2 s the tracker keeps the best path into every combination of key and drift, not just one guess. A wrong reading a semitone away fits the notes exactly as well, so it can only win through its path. That path has to pay for a 100-cent jump, so the wrong reading stays behind.</p>
+
+<div class="hero">
+ <div>
+  <div class="scroll"><svg id="trellis" role="img" aria-label="Trellis of key and drift states over hops"></svg></div>
+  <div class="controls">
+   <button id="prev" type="button">Back</button>
+   <button id="next" type="button" class="main">Next hop</button>
+   <button id="play" type="button">Play</button>
+   <input id="hop" type="range" min="0" max="18" value="10" aria-label="Hop">
+  </div>
+  <p class="note">A hand-made example: 2 keys, 3 drift levels, invented evidence values and costs J 16, K 8. The real tracker has 176 drift levels per key (2 cents apart) and its evidence comes from the notes sounding.</p>
+ </div>
+ <aside class="panel" aria-live="polite">
+  <span class="phase" id="phase"></span>
+  <div class="big" id="live"></div>
+  <p id="story"></p>
+  <dl>
+   <dt>Traced back</dt><dd id="path"></dd>
+   <dt>Rewritten</dt><dd id="rewrite"></dd>
+   <dt>Twin</dt><dd id="twin"></dd>
+  </dl>
+ </aside>
+</div>
+</div></header>
+
+<section class="band alt"><div class="wrap">
+<h2>How to read the trellis</h2>
+<div class="cols">
+<div>
+<p>Each column is one <b>hop</b> (17 frames, 0.2 s). Each circle is a <b>state</b>: a key and a drift, such as <span class="k3">3# at −40</span>. The number in a circle is that state's <b>path score δ</b>: how far the best path into it trails the overall best (0).</p>
+<p>The rows are grouped by the notes a state predicts. <span class="k3">3# at −40</span> and <span class="k2">2b at −140</span> share a row band: B♭ major is A major a semitone up, so 100 cents of drift cancel the key difference. They are <b>twins</b>. The band's shading is the hop's evidence for that set of notes, and it is the same for both twins.</p>
+</div>
+<div>
+<ul class="steps">
+<li><b class="n">1</b><span><b>Evidence.</b> Each note sounding in the hop casts one vote, laid against the template shifted by drift + 100 × key offset. Notes on the scale add, notes between scale notes subtract. If the notes give no key information (jazz, talking), all states get about the same evidence and nothing changes.</span></li>
+<li><b class="n">2</b><span><b>Best way in.</b> For every state, take every state of the previous hop, subtract the cost of moving from there, and keep the best. The grey lines are these <b>survivors</b>: one way in per state.</span></li>
+<li><b class="n">3</b><span><b>Add.</b> δ = best way in + this hop's evidence.</span></li>
+<li><b class="n">4</b><span><b>Read out.</b> The state with δ = 0 is the <b>live</b> value (ringed). Following the survivors back from it gives the <b>traced-back path</b> (bold), which can rewrite earlier hops.</span></li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<div class="cols">
+<div>
+<h2>What moving costs</h2>
+<p>A small drift change is cheap: the cost grows with the square of the change, like intonation slowly sagging (σ = 3 cents per hop). Beyond about 17 cents per hop the cost stops growing quickly. A real jump costs the floor <b>J = 16</b> plus ε = 0.02 per cent, so a jump of 100 cents costs <b>18</b>. A key change costs <b>K = 8</b> on top of any drift move.</p>
+<svg id="costs" role="img" aria-label="Cost of a drift move per hop" style="width:100%;height:auto;display:block"></svg>
+</div>
+<div>
+<h2>Why the twin stays behind</h2>
+<p>Twins always receive the same evidence, so the gap between them never comes from the notes. It only comes from the costs their paths paid. To reach the twin of the true state, a path must at some point pay for a 100-cent jump.</p>
+<svg id="margin" role="img" aria-label="Margin against the twin in two situations" style="width:100%;height:auto;display:block"></svg>
+<p>In a steady key the twin trails by J + ε·100 + K = 26. Around a key change the twin can explain the music as "no modulation, the drift jumped 100" instead of paying K, so the margin shrinks to J + ε·100 − K = 10. That is why J should be at least twice K.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>Live now, settled a few seconds later</h2>
+<div class="cols">
+<div>
+<p>The live value is the best state at the newest hop. It has to commit without knowing what comes next, so at a key change it lags: the new key must first earn back K. In the example the live readout switches to 2b at hop 10, three hops after the music changed.</p>
+<p>Once it switches, its survivors lead back to hop 7. The trace-back therefore <b>rewrites</b> hops 7–9 as 2b: the key change is put where it actually happened. In the app this happens every hop. Points older than the <b>commit horizon of 10 s</b> are frozen, so memory stays constant during a long take.</p>
+</div>
+<table class="stack">
+<thead><tr><th>Readout</th><th>Available</th><th>Quality</th></tr></thead>
+<tbody>
+<tr><td>Live</td><td>At once, at the cursor</td><td>Can lag a key change and wander in talking</td></tr>
+<tr><td>Traced back</td><td>Each hop, rewriting the last seconds</td><td>On being.flac, 8 s back equals the full-song result</td></tr>
+<tr><td>Frozen</td><td>Beyond 10 s</td><td>Final</td></tr>
+</tbody>
+</table>
+</div>
+</div></section>
+<script>
+{
+const STATES=[{k:'2b',d:60,sh:160},{k:'3#',d:60,sh:60},{k:'2b',d:-40,sh:60},{k:'3#',d:-40,sh:-40},{k:'2b',d:-140,sh:-40},{k:'3#',d:-140,sh:-140}];
+const SH=[160,60,-40,-140];
+const PH=[{n:4,e:[0.3,0.5,3,0.6],c:'3#'},{n:2,e:[0.9,1,1.1,0.9],c:'jazz'},{n:8,e:[0.6,3,0.5,0.3],c:'2b'},{n:4,e:[0.3,0.5,3,0.6],c:'3#'}];
+const EM=[null],PHASE=[null];PH.forEach((p,i)=>{for(let j=0;j<p.n;j++){EM.push(p.e);PHASE.push(i)}});
+const HN=EM.length-1;
+const J=16,EPS=0.02,K=8;
+const move=x=>x===0?0:Math.min(x*x/18,J+EPS*x);
+const cost=(r,s)=>move(Math.abs(STATES[r].d-STATES[s].d))+(STATES[r].k===STATES[s].k?0:K);
+const D=[STATES.map((s,i)=>-cost(3,i))],BP=[null];
+for(let h=1;h<=HN;h++){const d=[],b=[];STATES.forEach((s,i)=>{let m=-Infinity,a=0;STATES.forEach((_,r)=>{const v=D[h-1][r]-cost(r,i);if(v>m){m=v;a=r}});d.push(m+EM[h][SH.indexOf(s.sh)]);b.push(a)});D.push(d);BP.push(b)}
+const best=h=>{let b=0;D[h].forEach((v,i)=>{if(v>D[h][b])b=i});return b};
+const trace=h=>{const p=[];p[h]=best(h);for(let i=h;i>0;i--)p[i-1]=BP[i][p[i]];return p};
+const twin=i=>STATES.findIndex((s,j)=>j!==i&&s.sh===STATES[i].sh);
+
+const KC=k=>k==='3#'?'var(--k3)':'var(--k2)';
+const dname=d=>(d>0?'+':d<0?'−':'')+Math.abs(d);
+const nm=i=>`${STATES[i].k} at ${dname(STATES[i].d)}`;
+const PHN=['3# passage','Jazzy bars','2b passage','3# again'];
+const BANDS=[[0],[1,2],[3,4],[5]];
+const svg=document.getElementById('trellis'),range=document.getElementById('hop');
+let cur=10,timer=null;
+const NS='http://www.w3.org/2000/svg';
+const el=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e};
+function rowY(){const y=[],top=34,RH=40,GAP=12;let at=top;BANDS.forEach(b=>{b.forEach(i=>{y[i]=at+RH/2;at+=RH});at+=GAP});return{y,h:at+26,RH,top,GAP}}
+function draw(){
+ const W=Math.max(760,svg.clientWidth||760),LW=104,cols=HN+1,cw=(W-LW-8)/cols,{y,h,RH}=rowY();
+ svg.setAttribute('viewBox',`0 0 ${W} ${h}`);svg.replaceChildren();
+ const X=hh=>LW+cw*(hh+0.5),r=Math.min(15,cw*0.43);
+ // phase strip
+ let start=1;PH.forEach((p,i)=>{const x0=LW+cw*start,x1=LW+cw*(start+p.n);svg.append(el('rect',{x:x0+2,y:6,width:x1-x0-4,height:20,rx:4,style:`fill:${p.c==='jazz'?'var(--line)':KC(p.c)};opacity:${i===PHASE[cur]?1:.35}`}));svg.append(el('text',{x:(x0+x1)/2,y:21,'text-anchor':'middle','font-size':13,'font-weight':600,style:`fill:${p.c==='jazz'?'var(--ink)':'var(--bg)'}`},p.c==='jazz'?'jazz':p.c+' music'));start+=p.n});
+ svg.append(el('text',{x:X(0),y:21,'text-anchor':'middle','font-size':13,style:'fill:var(--mute)'},'start'));
+ // bands + evidence
+ BANDS.forEach((b,bi)=>{const y0=y[b[0]]-RH/2,hh=RH*b.length;svg.append(el('rect',{x:0,y:y0,width:W,height:hh,style:'fill:var(--panel)'}));
+  for(let c=1;c<=cur;c++){const e=EM[c][bi];svg.append(el('rect',{x:LW+cw*c+1,y:y0,width:cw-2,height:hh,style:`fill:var(--acc);opacity:${(e/3*0.42).toFixed(3)}`}))}
+  if(b.length>1)svg.append(el('text',{x:LW-8,y:y0+hh-4,'text-anchor':'end','font-size':13,style:'fill:var(--mute)'},'twins'))});
+ STATES.forEach((s,i)=>svg.append(el('text',{x:8,y:y[i]+5,'font-size':14,'font-weight':600,style:`fill:${KC(s.k)}`},`${s.k}  ${dname(s.d)}`)));
+ // survivors
+ for(let c=1;c<=cur;c++)STATES.forEach((_,s)=>{const p=BP[c][s];svg.append(el('line',{x1:X(c-1),y1:y[p],x2:X(c),y2:y[s],style:'stroke:var(--mute);stroke-width:1.4;opacity:.45'}))});
+ // rewritten part of previous trace
+ const tp=trace(cur),pp=cur>0?trace(cur-1):null;
+ if(pp)for(let c=1;c<cur;c++)if(pp[c]!==tp[c]||pp[c-1]!==tp[c-1])svg.append(el('line',{x1:X(c-1),y1:y[pp[c-1]],x2:X(c),y2:y[pp[c]],style:'stroke:var(--acc);stroke-width:3;stroke-dasharray:6 5'}));
+ // traced path
+ if(cur>0)svg.append(el('polyline',{points:tp.map((s,c)=>`${X(c)},${y[s]}`).join(' '),style:'fill:none;stroke:var(--ink);stroke-width:3.5;stroke-linejoin:round'}));
+ // circles
+ const b=best(cur);
+ for(let c=0;c<=HN;c++)STATES.forEach((s,i)=>{
+  if(c>cur){svg.append(el('circle',{cx:X(c),cy:y[i],r:r*0.5,style:'fill:none;stroke:var(--line);stroke-width:1.5'}));return}
+  const v=D[c][i]-D[c][best(c)],onPath=tp[c]===i;
+  svg.append(el('circle',{cx:X(c),cy:y[i],r,style:`fill:${onPath?KC(s.k):'var(--bg)'};stroke:${KC(s.k)};stroke-width:2`}));
+  svg.append(el('text',{x:X(c),y:y[i]+4.5,'text-anchor':'middle','font-size':13,'font-weight':600,style:`fill:${onPath?'var(--bg)':'var(--ink)'}`},Math.round(v)===0?'0':'−'+Math.round(-v)))});
+ svg.append(el('circle',{cx:X(cur),cy:y[b],r:r+5,style:'fill:none;stroke:var(--acc);stroke-width:3'}));
+ for(let c=0;c<=HN;c++)svg.append(el('text',{x:X(c),y:h-8,'text-anchor':'middle','font-size':13,style:`fill:${c===cur?'var(--ink)':'var(--mute)'};font-weight:${c===cur?600:400}`},c));
+ panel(tp,pp,b);
+}
+function runs(p){const out=[];p.forEach((s,c)=>{const l=out[out.length-1];if(l&&l.s===s)l.b=c;else out.push({s,a:c,b:c})});return out.map(r=>`${nm(r.s)} (hop${r.a===r.b?' '+r.a:'s '+r.a}–${r.a===r.b?'':r.b})`.replace(/–\)/,')')).join(', then ')}
+function panel(tp,pp,b){
+ const ph=PHASE[cur];
+ document.getElementById('phase').textContent=cur===0?'Start':`Hop ${cur} · ${PHN[ph]}`;
+ const live=document.getElementById('live');live.textContent=`Live: ${nm(b)}`;live.style.color=KC(STATES[b].k);
+ const ch=[];if(pp)for(let c=0;c<cur;c++)if(pp[c]!==tp[c])ch.push(c);
+ const switched=cur>0&&best(cur-1)!==b;
+ let s;
+ if(cur===0)s='Earlier hops settled on 3# at −40. Every other state trails by what its path would have had to pay to get there.';
+ else if(ph===0)s='The notes fit 3# at −40, and its twin 2b at −140 exactly as well. Both gain the same each hop, so the twin stays 26 behind.';
+ else if(ph===1)s='Jazzy bars: the evidence is almost flat, so no state gains much over another. The path simply holds.';
+ else if(ph===2&&STATES[b].k==='3#')s='The music is now in 2b at −40. That state gains 2.5 more per hop than 3# at −40, but it started 8 behind: the cost of a key change. The live readout still says 3#.';
+ else if(ph===2&&switched)s=`2b at −40 has earned back K and is now best. Its survivors lead back to hop ${ch[0]}, so the trace-back rewrites hops ${ch[0]}–${ch[ch.length-1]} as 2b.`;
+ else if(ph===2)s='2b holds. Its twin, 3# at +60 (“no modulation, the drift jumped 100”), trails by 10 = J + ε·100 − K.';
+ else if(STATES[b].k==='2b')s='Back in 3#. Now 3# at −40 has to earn back K, so the live readout still says 2b for a few hops.';
+ else if(switched)s=`3# at −40 is best again, and the trace-back rewrites hops ${ch[0]}–${ch[ch.length-1]} as 3#.`;
+ else s='3# holds.';
+ document.getElementById('story').textContent=s;
+ document.getElementById('path').textContent=runs(tp);
+ document.getElementById('rewrite').textContent=ch.length?`hops ${ch[0]}–${ch[ch.length-1]} (dashed: what they said before)`:'nothing this hop';
+ const tw=twin(b);document.getElementById('twin').textContent=tw<0?'outside this example':`${nm(tw)} trails by ${(D[cur][b]-D[cur][tw]).toFixed(0)}`;
+}
+function costs(){
+ const s=document.getElementById('costs'),W=Math.max(300,s.clientWidth||300),H=230,L=40,R=12,T=14,B=40;s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.replaceChildren();
+ const X=v=>L+(W-L-R)*v/150,Y=v=>T+(H-T-B)*(1-v/24);
+ [0,8,16,24].forEach(v=>{s.append(el('line',{x1:L,x2:W-R,y1:Y(v),y2:Y(v),style:'stroke:var(--line)'}));s.append(el('text',{x:L-8,y:Y(v)+4,'text-anchor':'end','font-size':13,style:'fill:var(--mute)'},v))});
+ [0,50,100,150].forEach(v=>s.append(el('text',{x:X(v),y:H-20,'text-anchor':'middle','font-size':13,style:'fill:var(--mute)'},v)));
+ s.append(el('text',{x:(L+W-R)/2,y:H-3,'text-anchor':'middle','font-size':13,style:'fill:var(--mute)'},'drift change in one hop (cents)'));
+ s.append(el('line',{x1:L,x2:W-R,y1:Y(8),y2:Y(8),style:'stroke:var(--k2);stroke-width:2;stroke-dasharray:6 5'}));
+ s.append(el('text',{x:W-R,y:Y(8)+18,'text-anchor':'end','font-size':13,'font-weight':600,style:'fill:var(--k2)'},'key change: K = 8'));
+ const pts=[];for(let d=0;d<=150;d+=1)pts.push(`${X(d)},${Y(move(d))}`);
+ s.append(el('polyline',{points:pts.join(' '),style:'fill:none;stroke:var(--ink);stroke-width:3'}));
+ s.append(el('circle',{cx:X(100),cy:Y(18),r:5,style:'fill:var(--acc)'}));
+ s.append(el('text',{x:X(100),y:Y(18)-12,'text-anchor':'middle','font-size':13,'font-weight':600,style:'fill:var(--acc)'},'100-cent jump: 18'));
+ s.append(el('text',{x:X(20)+6,y:Y(4),'font-size':13,style:'fill:var(--mute)'},'← slow sag: Δ²/2σ²'));
+ s.append(el('text',{x:X(40),y:Y(16)+20,'font-size':13,style:'fill:var(--mute)'},'floor: J + ε·Δ'));
+}
+function margin(){
+ const s=document.getElementById('margin'),W=Math.max(300,s.clientWidth||300),L=8,R=8,H=170;s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.replaceChildren();
+ const u=(W-L-R)/28;
+ const row=(y,title,segs,total)=>{s.append(el('text',{x:L,y:y,'font-size':14,'font-weight':600,style:'fill:var(--ink)'},title));let x=L;
+  segs.forEach(g=>{const w=Math.abs(g.v)*u;if(g.v<0){x-=w;s.append(el('rect',{x,y:y+8,width:w,height:30,style:'fill:var(--bg);fill-opacity:.8;stroke:var(--k2);stroke-width:2;stroke-dasharray:4 3'}));s.append(el('text',{x:x+w/2,y:y+28,'text-anchor':'middle','font-size':13,'font-weight':600,style:'fill:var(--k2)'},g.t))}
+  else{s.append(el('rect',{x,y:y+8,width:w-2,height:30,style:`fill:${g.c}`}));s.append(el('text',{x:x+(w-2)/2,y:y+28,'text-anchor':'middle','font-size':13,'font-weight':600,style:'fill:var(--bg)'},g.t));x+=w}});
+  s.append(el('text',{x:W-R,y:y,'text-anchor':'end','font-size':14,'font-weight':600,style:'fill:var(--acc)'},`margin ${total}`))};
+ row(22,'Steady key',[{v:16,t:'J 16',c:'var(--ink)'},{v:2,t:'',c:'var(--mute)'},{v:8,t:'K 8',c:'var(--k2)'}],26);
+ row(102,'Around a key change',[{v:16,t:'J 16',c:'var(--ink)'},{v:2,t:'',c:'var(--mute)'},{v:-8,t:'−K'}],10);
+ s.append(el('text',{x:L,y:H-6,'font-size':13,style:'fill:var(--mute)'},'grey: ε·100 = 2'));
+}
+function set(h){cur=Math.max(0,Math.min(HN,h));range.value=cur;draw()}
+document.getElementById('next').addEventListener('click',()=>set(cur+1));
+document.getElementById('prev').addEventListener('click',()=>set(cur-1));
+range.addEventListener('input',()=>set(Number(range.value)));
+const play=document.getElementById('play');
+play.addEventListener('click',()=>{if(timer){clearInterval(timer);timer=null;play.textContent='Play';return}if(cur>=HN)set(0);play.textContent='Pause';timer=setInterval(()=>{if(cur>=HN){clearInterval(timer);timer=null;play.textContent='Play';return}set(cur+1)},900)});
+const ro=new ResizeObserver(()=>{draw();costs();margin()});ro.observe(document.body);
+window.claude?.hot?.snapshot?.(()=>({hop:cur}));
+const start=d=>set(Number.isFinite(d?.hop)?d.hop:10);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>

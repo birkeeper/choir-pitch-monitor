@@ -4,9 +4,9 @@
 // track, and not to be within the mask of the track's start, is what the ensemble tracker gets; all
 // else is left out. Every frame is fed, silent ones included, and nothing is looked up from later
 // frames, so the numbers at any moment only depend on the audio before it -- apart from the
-// revisions the ensemble tracker makes once a key change is confirmed, which replace the fits since
-// the change began (live, those are shown first as measured and then corrected; here only the
-// corrected values are kept). That makes a full re-run cheap enough to repeat whenever the keys or the smoothness change.
+// revisions the ensemble tracker makes when later notes change its path (key or drift), which
+// replace fits up to KEY_FIT_HORIZON_SECONDS old (live, those are shown first as measured and then
+// corrected; here only the corrected values are kept). That makes a full re-run cheap enough to repeat whenever the keys or the smoothness change.
 //
 // EnsemblePipeline is the same thing one frame at a time, for a take that is still being recorded;
 // trackEnsemble and replayPeaks feed it from detections that are already known.

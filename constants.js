@@ -111,51 +111,69 @@ export const MAX_FRAME_PITCHES = 8;
 export const ENSEMBLE_F_MIN = 30;          // Hz
 export const ENSEMBLE_F_MAX = 3000;        // Hz
 
-// Two windows. The long one is fixed: it decides the key and the semitone, and a short window holds
-// too few different notes to tell which semitone the choir is in (it slipped by whole semitones).
-// The short one is the user's smoothness setting: it only refines the drift within +/-KEY_FIT_JUMP
-// of the long fit, and the spread is measured over it, so both still show quick changes. Converted
-// to the nearest number of frames.
-export const KEY_FIT_LONG_SECONDS = 4;
+// Key and semitone come from a Viterbi tracker over (key, drift) states; see worker/ensemble.js.
+// The short window is the user's smoothness setting: it only refines the drift within
+// +/-KEY_FIT_JUMP of the Viterbi path, and the spread is measured over it, so both still show quick
+// changes. It does not change the key or the semitone. Converted to the nearest number of frames.
 export const KEY_FIT_SMOOTHNESS_MIN = 0.5;       // s
 export const KEY_FIT_SMOOTHNESS_MAX = 2;         // s
 export const KEY_FIT_SMOOTHNESS_STEP = 0.5;      // s
 export const KEY_FIT_SMOOTHNESS_DEFAULT = 1;     // s
-export const KEY_FIT_HOP_FRAMES = 17;                            // 0.197 s between fits (hopK)
+export const KEY_FIT_HOP_FRAMES = 17;            // 0.197 s: one Viterbi step, and one fit, per hop
 
 export const KEY_FIT_TEMPLATE_WIDTH = 20;  // cents width of each template note (sigK)
 export const KEY_FIT_START_RANGE = 100;    // cents; the choir is assumed to start within this of pitch (startK)
-export const KEY_FIT_JUMP = 50;            // cents; search range around the previous fit (jumpK)
-export const KEY_FIT_RIVAL_RATIO = 0.85;   // a rival scoring this fraction of the best is ambiguous (qK)
+export const KEY_FIT_START_STD = 50;       // cents; Gaussian prior on the starting drift, within the range above
+export const KEY_FIT_JUMP = 50;            // cents; the short window refines the drift within this of the path
 
-// Fewer samples in a window than this many per frame of the window: no fit (minDetK in the
-// script). The app feeds the tracker only the unmasked samples of confirmed pitch tracks; 0.5 means
-// on average half a sample per frame, e.g. a single steady voice for half of the window.
+// Fewer samples in a short window than this many per frame of the window: no drift and no spread
+// (minDetK in the script). The app feeds the tracker only the unmasked samples of confirmed pitch
+// tracks; 0.5 means on average half a sample per frame, e.g. a single steady voice for half of the
+// window.
 export const KEY_FIT_MIN_DETECTIONS_PER_FRAME = 0.5;
 
-// The drift the long fit may report, in cents from pitch. Every long fit after the first searches
-// this whole range, so once notes sound again the drift returns to them, however far it wandered
-// while people talked (it used to search only +/-KEY_FIT_JUMP around the last fit and could stay a
-// fourth or fifth away for good). The range has to stay narrower than 500 cents: a scale shifted
-// by a fourth or fifth shares 6 of its 7 notes, so both of those shifts must fall outside it. It
-// has to be wide enough for real drift: about -200 cents was confirmed by piano on arcade_tja.
+// The drift the tracker may report, in cents from pitch, and its grid. The range has to stay
+// narrower than 500 cents: a scale shifted by a fourth or fifth shares 6 of its 7 notes, so both of
+// those shifts must fall outside it. It has to be wide enough for real drift: about -200 cents was
+// confirmed by piano on arcade_tja.
 export const KEY_FIT_DRIFT_MIN = -250;     // cents
 export const KEY_FIT_DRIFT_MAX = 100;      // cents
-// Within the range, a peak within KEY_FIT_JUMP of the drift before counts this many times its score,
-// so a jump needs a clear winner. Without it the drift jumped a whole tone (a scale sharing 5 of 7
-// notes) for seconds at a time while the choir sang; 1.2 and 1.5 made being.flac worse, 2 held it.
-export const KEY_FIT_STAY_BONUS = 2;
+export const KEY_FIT_DRIFT_STEP = 2;       // cents between drift states; well below KEY_FIT_DRIFT_SIGMA
 
-// Songs that change key. Key and whole-semitone drift cannot be told apart within one window (a
-// key at drift d scores exactly as the key a semitone higher at d - 100), so the long fit chooses
-// key and drift together, among the keys the user selected:
-// - the key in effect is favoured by KEY_FIT_KEEP_BONUS, so a key change needs a clear winner;
-// - candidates scoring KEY_FIT_RIVAL_RATIO of the best or more are too close to call, and the one
-//   nearest the drift before is taken.
+// Viterbi costs, per hop, in the units of the evidence (one note on a scale note scores about 0.7,
+// one between scale notes about -0.3). Simulated on being.flac (key changes), arcade_tja and
+// alles_2: Research/drift-lockin-analysis-2026-12-15.md.
+// - A drift move of D cents costs min(D^2 / (2 KEY_FIT_DRIFT_SIGMA^2), KEY_FIT_JUMP_COST +
+//   KEY_FIT_JUMP_SLOPE D): a slow sag is cheap, a real jump (after talking, a piano entry) costs
+//   about the floor, and the slope keeps jumps beyond it from all costing the same.
+// - A key change costs KEY_FIT_KEY_COST on top.
+// A key a semitone up at drift d - 100 predicts exactly the same notes as the key at d (a twin), so
+// only these costs keep the drift from slipping 100 cents. Around a key change the twin trails by
+// KEY_FIT_JUMP_COST + 100 KEY_FIT_JUMP_SLOPE - KEY_FIT_KEY_COST: keep the jump cost at least twice the
+// key cost. 16 / 8 had twice the margin of 8 / 4 on being.flac; key changes then need about twice
+// the evidence before the live value follows.
+export const KEY_FIT_DRIFT_SIGMA = 3;      // cents per hop
+export const KEY_FIT_JUMP_COST = 16;
+export const KEY_FIT_JUMP_SLOPE = 0.02;    // per cent
+export const KEY_FIT_KEY_COST = 8;
+export const KEY_FIT_EVIDENCE_WEIGHT = 1;
+
+// The live value is the best state at the newest hop. Every hop, the best path is traced back and
+// fits up to KEY_FIT_HORIZON_SECONDS old are revised where it changed; older fits are final. On
+// being.flac the path 8 s back already equalled the whole-song path.
+export const KEY_FIT_HORIZON_SECONDS = 10;
+// A fit is revised when the key in its short window changed, or when the path's drift at its hop
+// moved this far from the drift it was refined around. The path's drift moves by a step or two far
+// back now and then, which hardly changes the refinement (+/-KEY_FIT_JUMP, weighted by
+// KEY_FIT_MOVE_STD); revising every fit for it cost about 9 re-evaluations per hop.
+export const KEY_FIT_REVISE_CENTS = 10;
+// A key change on the path is moved to the note onset, at most this far before its hop (or within
+// the hop), after which the samples fit the new key best. The path alone placed changes 0.7-1.4 s
+// late on being.flac.
+export const KEY_FIT_ONSET_SEARCH_SECONDS = 2;
 // The short window's refinement is weighted by a Gaussian of KEY_FIT_MOVE_STD on its distance from
-// the long fit.
-export const KEY_FIT_MOVE_STD = 25;        // cents, width of the Gaussian on the drift's move
-export const KEY_FIT_KEEP_BONUS = 1.3;
+// the path's drift.
+export const KEY_FIT_MOVE_STD = 25;        // cents
 
 // --- Pitch tracks ---------------------------------------------------------------------------------
 //

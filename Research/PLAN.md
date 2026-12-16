@@ -448,3 +448,92 @@ run is the page itself, on real devices (phase 1 and section 10.5).
    "recorded rate" label depends on it.
 3. OPFS behaviour on iOS while the model also runs.
 4. Cost of the ensemble re-run on a key change at 30 minutes.
+
+---
+
+## 11. Ensemble drift: Viterbi over key and drift
+
+*Added 2026-12-16. Replaces the long-window key fit in `worker/ensemble.js` (§10 and earlier). Why:
+[drift-lockin-analysis-2026-12-15.md](drift-lockin-analysis-2026-12-15.md); how it works, with a
+step-through example: [drift-viterbi-explained.html](drift-viterbi-explained.html).*
+
+### 11.1 Problem
+
+On being.flac (keys 3#, 0, 2b) the old tracker slipped 100 cents after the jazzy intermezzo and
+never recovered, at some smoothness settings and not at others. A key and the key a semitone higher
+at 100 cents lower drift predict exactly the same notes (twins), so only the continuity of the drift
+tells them apart. The old tracker kept a single path (a 4 s fit with a ×2 stay bonus) and could
+never revise a wrong step. Which settings failed depended on where the fit grid happened to fall.
+
+### 11.2 Design
+
+- **States:** every selected key × drift from −250 to +100 cents in 2-cent steps (176 per key).
+- **Hop:** 17 frames (0.2 s), on a grid from the first sample, the same for every smoothness setting.
+- **Evidence per hop:** each note (SORT track) sounding in the hop casts one vote, shared by its samples,
+  scored with the starting key's template shifted by drift + 100 × key offset. Votes per note, not
+  per sample: per sample gave 23 % wrong drift in the simulation. Untracked samples count 1/17 of a
+  vote each.
+- **Transitions:** a drift move of D cents costs min(D²/2σ², J + εD); a key change costs K on top.
+- **Read-out:** the best state at the newest hop is the live value. Every hop the best path is traced
+  back, and fits up to the horizon are revised where it changed.
+- **Key changes:** a change on the path is moved to a note onset at most 2 s before its hop, the one
+  after which the samples fit the new key best (as the old trace-back did).
+- **Smoothness:** the short window (0.5–2 s) refines the drift within ±50 cents of the path's drift
+  and gives the spread. It no longer influences the key or the semitone.
+- **Interface unchanged:** `EnsembleTracker.push()` still returns the new fit preceded by revised
+  ones, identified by index. `EnsemblePipeline`, `trackEnsemble`, the charts and the live session
+  needed no change.
+
+### 11.3 Decisions (user, 2026-12-16)
+
+| Item | Decision |
+|---|---|
+| Costs | J 16, K 8 (σ 3 cents per hop, ε 0.02, evidence weight 1). About twice the twin margin of J 8 / K 4; a key change needs about twice the evidence before the live value follows |
+| Commit horizon | 10 s: fits older than that are final, so memory stays constant over a long take |
+| Smoothness slider | Kept: it refines the drift around the path and sets the spread window |
+| Key change boundary | Snapped to a note onset, not left at the path's hop |
+| Live display | Live value at the cursor; the last 10 s are rewritten in place as the path changes (no separate "unsettled" styling) |
+
+One addition made during implementation: a fit is revised only when the key in its short window
+changed or the path's drift at its hop moved 10 cents or more (`KEY_FIT_REVISE_CENTS`). Without
+that, the path's 2–4-cent moves far back caused about 9 re-evaluations per hop, with no visible effect.
+
+Constants (`constants.js`): `KEY_FIT_DRIFT_STEP`, `KEY_FIT_DRIFT_SIGMA`, `KEY_FIT_JUMP_COST`,
+`KEY_FIT_JUMP_SLOPE`, `KEY_FIT_KEY_COST`, `KEY_FIT_EVIDENCE_WEIGHT`, `KEY_FIT_START_STD`,
+`KEY_FIT_HORIZON_SECONDS`, `KEY_FIT_REVISE_CENTS`, `KEY_FIT_ONSET_SEARCH_SECONDS`. Removed:
+`KEY_FIT_LONG_SECONDS`, `KEY_FIT_RIVAL_RATIO`, `KEY_FIT_STAY_BONUS`, `KEY_FIT_KEEP_BONUS`.
+
+### 11.4 Results (distill04 detections, all four smoothness settings)
+
+| Song (keys) | Measure | Old tracker (0.5 / 1 / 1.5 / 2 s) | Viterbi (0.5 / 1 / 1.5 / 2 s) |
+|---|---|---|---|
+| being.flac (3#; 0, 2b) | wrong drift (< −100 or > +30 cents) | 46.7 / 1.3 / 0.7 / 0.7 % | 0 / 0 / 0 / 0 % |
+| | key = the score's signature | 29 / 70 / 69 / 69 % | 85 / 85 / 85 / 85 % |
+| | spread > 40 cents | 3.2 / 1.6 / 1.7 / 1.1 % | 1.9 / 0.6 / 0.1 / 0.0 % |
+| | drift over the last 10 s | −155 / −59 / −55 / −54 | −52 / −57 / −54 / −53 |
+| arcade_tja (0) | drift over the last 10 s | −191 / −193 / −190 / −188 | −188 / −192 / −190 / −187 |
+| | spread > 40 cents | 1.3 / 0.5 / 0.7 / 0.4 % | 0.8 / 0.4 / 0.3 / 0.3 % |
+| alles_2 (4#) | drift over the last 10 s | −76 / −75 / −74 / −74 | −76 / −75 / −74 / −74 |
+| | spread > 40 cents | 2.3 / 0.8 / 0.2 / 0.0 % | 1.9 / 1.1 / 0.6 / 0.1 % |
+
+- On arcade_tja and alles_2 the drift per 10 s block matches the old tracker to within a few cents
+  throughout. The median spread is unchanged on all three songs.
+- On being.flac "key = signature" cannot reach 100 %: the song is jazzy, and the arranger kept the
+  signature through passages that are effectively in another key (see the analysis log). The drift
+  is the measure that counts.
+- **Cost:** a whole-song re-run (SORT + tracker, being.flac, 165 s) takes 0.8–1.0 s against 1.6 s
+  before. 0.6 ms per hop, 0.85 revised fits per hop on average.
+- **Memory:** a 30-minute take (being.flac looped) stays at about 11 MB heap.
+- **Tests:** `tests/drift-recovery.test.mjs` (return after two minutes of talking), `pipeline.test.mjs`
+  (frame by frame equals one go) and `live-session.test.mjs` pass.
+
+### 11.5 Still open
+
+1. **impossible_stukjes:** talking breaks with piano. It needs a multif0 CSV export; the return after
+   talking now needs about J of evidence. `tests/drift-recovery.test.mjs` passes, but only on
+   synthetic data.
+2. **Tuning beyond these songs:** J, K and σ were tuned on being.flac and checked on two single-key
+   songs. Parijs_dedetdoe and The A Team have distill04 exports but no known keys yet.
+3. **Late samples** (a note is confirmed by SORT about 10 frames after it starts) count in the next
+   hop's evidence, not their own. This had no visible effect on the regression set.
+4. **The page itself** on real devices: the live chart now rewrites up to 10 s behind the cursor.

@@ -1,55 +1,48 @@
 // Ensemble drift and spread, tracked causally so the same code can run on live audio.
 //
 // Grown from the "key fit" and "spread" sections of scripts/script_analyse_ensemble_drift.m.
-// EnsembleTracker is fed one frame at a time and only ever looks back, so the numbers it produces
-// for a recording are the ones it would have produced live. One exception: once a key change is
-// confirmed, it is traced back to where it began, and the fits made since then are revised. Live,
-// those last few seconds are first shown as they were measured and then corrected.
+// EnsembleTracker is fed one frame at a time and only ever looks back. Each fit is first given as it
+// was measured, at the newest hop, and may then be revised for up to KEY_FIT_HORIZON_SECONDS as
+// later notes show which path the choir took; older fits are final. A recording therefore gives
+// the numbers a live run ends up with.
 //
-// Key fit: a window's notes are folded onto one octave (cents above C) and a template of the
-// starting key's scale is slid over them. A shift F of that template is the drift plus 100 cents
-// for every semitone the music has modulated: the template of a key t semitones higher is the
-// starting key's template shifted by 100 t, so one correlation scores every key at once. The
-// catch is that key and whole-semitone drift cannot be told apart within one window; only
-// continuity of the drift over time separates a modulation from a slip.
+// Key fit: notes are folded onto one octave (cents above C) and compared with a template of the
+// starting key's scale, shifted. A shift of that template is the drift plus 100 cents for every
+// semitone the music has modulated: the template of a key t semitones higher is the starting key's
+// template shifted by 100 t. The catch is that key and whole-semitone drift cannot be told apart
+// by the notes: a key at drift d predicts exactly the notes of the key a semitone higher at
+// d - 100 (twins). Only the continuity of the drift over time tells a modulation from a slip.
 //
-// Two windows: the long one is fixed (KEY_FIT_LONG_SECONDS), the short one is the user's smoothness:
-//  - The long window decides the key and the semitone. Key and drift are chosen together among the
-//    keys the user selected. Every key offers the real peaks of its score (a real peak, not the
-//    edge of the range, where the curve is still rising) whose drift lies anywhere within
-//    KEY_FIT_DRIFT_MIN..KEY_FIT_DRIFT_MAX. Peaks within KEY_FIT_JUMP of the drift before count
-//    KEY_FIT_STAY_BONUS times, and the best wins; when rivals score KEY_FIT_RIVAL_RATIO of it or
-//    more, the one nearest the drift before is taken (the key in effect counting KEY_FIT_KEEP_BONUS
-//    times nearer). Searching the whole range, rather than near the last fit, brings the drift back
-//    to the notes: whatever it read while people talked, it returns once notes sound again, and it
-//    can never settle a fourth or fifth away (those scales share 6 of 7 notes and lie outside the
-//    range). The bonus for staying keeps it from jumping a whole tone while the choir sings; the
-//    price is that a short burst of other notes (a second of piano) is not followed. This is also
-//    why the keys must be selected: with every key allowed, every semitone in the range would fit
-//    some key equally well.
-//  - The short window refines the drift: the real peak of its score within +/-KEY_FIT_JUMP of the
-//    long fit's drift, weighted the same way. The spread is measured over the short window too.
-// Until the long window is full, the short window works alone in the starting key: its first fit is
-// searched within +/-KEY_FIT_START_RANGE of pitch, later ones within +/-KEY_FIT_JUMP of the last.
-// The long window's first fit is searched within +/-KEY_FIT_START_RANGE of pitch as well. In both
-// first fits, a rival peak scoring KEY_FIT_RIVAL_RATIO of the best makes the semitone ambiguous, and
-// the candidate nearest to pitch is taken. Later long fits search the whole drift range, as above.
+// Viterbi (Research/drift-lockin-analysis-2026-12-15.md, option 5). The states are every selected
+// key at every drift from KEY_FIT_DRIFT_MIN to KEY_FIT_DRIFT_MAX in steps of KEY_FIT_DRIFT_STEP.
+// Every hop of KEY_FIT_HOP_FRAMES frames:
+//  - Evidence: each note sounding in the hop casts one vote (its samples share it), scored by the
+//    template at the note's pitch minus the state's shift. Notes that carry no key information
+//    (jazzy passages, talking) score about alike for every state, so they change nothing.
+//  - Transition: the best path into every state, from every state of the hop before, paying for
+//    the drift move (Gaussian walk with a floor, see constants.js) and for a key change.
+//  - Read-out: the best state is the live value. Following the best paths back from it gives the
+//    path, which can differ from what was read out before: fits up to KEY_FIT_HORIZON_SECONDS old
+//    are revised where it changed their key, or moved their drift by KEY_FIT_REVISE_CENTS or more.
+//    Twins always score alike, so a twin can only win through its path, which must have paid for a
+//    100-cent jump; the tracker keeps the best path into every state, so a doubtful step is undone
+//    once later notes decide it.
+// A key change on the path is moved to the onset of a note (a note's first unmasked sample), at
+// most KEY_FIT_ONSET_SEARCH_SECONDS before its hop, after which the samples fit the new key best.
+// From there on each sample is judged in the key in effect at its own frame.
 //
-// Key changes: when the long fit changes key, the moment it happened is looked for among the onsets
-// of the notes in the long window (a note's first unmasked sample). The boundary is put at the
-// onset after which the samples fit the new key best compared with the old one. From then on,
-// every sample is judged in the key in effect at its own frame, so a short window across the
-// boundary is split between the two keys, and the fits made since the boundary are revised.
-//
-// Spread: each sample of the short window, in its key, is compared with the nearest scale note
-// after taking out the drift; the spread is the median absolute deviation of those residuals.
+// The short window (the user's smoothness) refines the drift: the real peak of its score within
+// +/-KEY_FIT_JUMP of the path's drift, weighted by a Gaussian on the distance. The spread is
+// measured over it too: each sample, in its key, is compared with the nearest scale note after
+// taking out the drift; the spread is the median absolute deviation of those residuals.
 
 import {
     REFERENCE_A4, MAX_FRAME_PITCHES, ENSEMBLE_F_MIN, ENSEMBLE_F_MAX, FRAME_RATE, FRAME_DURATION,
-    KEY_FIT_LONG_SECONDS, KEY_FIT_SMOOTHNESS_DEFAULT, KEY_FIT_HOP_FRAMES,
-    KEY_FIT_TEMPLATE_WIDTH, KEY_FIT_START_RANGE, KEY_FIT_JUMP,
-    KEY_FIT_RIVAL_RATIO, KEY_FIT_MIN_DETECTIONS_PER_FRAME,
-    KEY_FIT_MOVE_STD, KEY_FIT_KEEP_BONUS, KEY_FIT_DRIFT_MIN, KEY_FIT_DRIFT_MAX, KEY_FIT_STAY_BONUS,
+    KEY_FIT_SMOOTHNESS_DEFAULT, KEY_FIT_HOP_FRAMES, KEY_FIT_TEMPLATE_WIDTH,
+    KEY_FIT_START_RANGE, KEY_FIT_START_STD, KEY_FIT_JUMP, KEY_FIT_MIN_DETECTIONS_PER_FRAME,
+    KEY_FIT_DRIFT_MIN, KEY_FIT_DRIFT_MAX, KEY_FIT_DRIFT_STEP, KEY_FIT_DRIFT_SIGMA,
+    KEY_FIT_JUMP_COST, KEY_FIT_JUMP_SLOPE, KEY_FIT_KEY_COST, KEY_FIT_EVIDENCE_WEIGHT,
+    KEY_FIT_HORIZON_SECONDS, KEY_FIT_REVISE_CENTS, KEY_FIT_ONSET_SEARCH_SECONDS, KEY_FIT_MOVE_STD,
 } from '../constants.js';
 
 const OCTAVE = 1200;
@@ -195,23 +188,40 @@ function medianInPlace(values, count) {
 }
 
 
-/** Weight of a candidate whose drift lies `move` cents from the drift's moving average. */
+
+/** Weight of a refinement whose drift lies `move` cents from the path's drift. */
 function moveWeight(move) {
     return Math.exp(-(move ** 2) / (2 * KEY_FIT_MOVE_STD ** 2));
 }
 
-/** The step from offset `from` to a key `to` semitones above the start, as -5..6. */
-function stepTo(from, to) {
-    return mod(to - from + 5, 12) - 5;
-}
+const HOP = KEY_FIT_HOP_FRAMES;
 
 export class EnsembleTracker {
     #scale;                 // the starting key's scale notes, in cents above C
     #template;              // its template, zero mean, stored twice over (see the constructor)
     #short;                 // the short window, in frames: the smoothness
-    #long;                  // the long window, in frames
-    #allowed = [];          // the selected keys, as semitones above the starting key (0..11)
-    #names = new Map();     // those semitones -> the key signature the user selected
+    #offsets = [];          // per key index: semitones above the starting key (0..11); index 0 starts
+    #names = [];            // per key index: the key signature the user selected
+
+    // Viterbi states: key index k and drift index i, state k * #nd + i, drift KEY_FIT_DRIFT_MIN +
+    // i * KEY_FIT_DRIFT_STEP.
+    #nd;
+    #delta;                 // best path score into each state, the best being 0
+    #next;
+    #best;                  // per state: the best path into it from the same key, and from where
+    #bestFrom;
+    #evidence;
+    #nearCost;              // drift move cost for moves up to #near steps (below that the Gaussian is cheaper)
+    #near;
+    #horizon;               // hops a fit can still be revised
+    #back = [];             // back-pointers of the last #horizon hops; #back[j] belongs to hop #backFirst + j
+    #backFirst = 0;
+    #pathKey = [];          // per hop: key index of the path as last traced
+    #pathDrift = [];        // per hop: its drift, cents
+    #refinedAround = [];    // per hop: the path drift its fit was last refined around
+    // Key changes on the path, ordered: from `frame` on, key index `key`; `hop` is the hop where the
+    // path changed. The first entry is the starting key.
+    #changes = [{ frame: -Infinity, key: 0, hop: -1 }];
 
     // Samples, ordered by frame, from #head on: frame, folded cents (unrounded) and track. Plain
     // arrays, compacted now and then. #onsets: track -> its first sample's frame.
@@ -220,16 +230,12 @@ export class EnsembleTracker {
     #tracks = [];
     #head = 0;
     #onsets = new Map();
+    // Samples not yet in a hop's evidence: folded cents, track, hop. A sample whose hop has passed
+    // already (it came late) counts in the next hop.
+    #pending = [];
 
-    #firstFrame = null;     // frame of the first sample; the first fit is a short window later
-    #fitCount = 0;          // fits made so far; also the index of the next one
-
-    #startDrift = NaN;      // the latest short-window drift, while there is no long fit yet
-    #fit = NaN;             // the long fit: drift + 100 * #offset, held while windows fail
-    #offset = 0;            // semitones the music has modulated from the starting key
-    #segments = [{ frame: -Infinity, offset: 0 }];   // the key in effect from each frame on
-    #history = [];          // fits a key change can still revise: {index, frame, centre}
-    #score = new Float64Array(OCTAVE);
+    #firstFrame = null;     // frame of the first sample: the hops start there
+    #fitCount = 0;          // hops (fits) made so far; also the index of the next one
     #scratch = new Float64Array(0);
 
     /**
@@ -237,18 +243,17 @@ export class EnsembleTracker {
      * @param {string} [options.key='none'] the starting key, one of KEY_SIGNATURES
      * @param {string[]} [options.keys=[]] the other keys the song changes to (ignored with 'none')
      * @param {number} [options.smoothness] s, the short window (also the one the spread is measured
-     *   over); rounded to whole frames. The long window is always KEY_FIT_LONG_SECONDS.
+     *   over); rounded to whole frames
      */
     constructor({ key = 'none', keys = [], smoothness = KEY_FIT_SMOOTHNESS_DEFAULT } = {}) {
         this.#short = Math.max(1, Math.round(smoothness * FRAME_RATE));
-        this.#long = Math.round(KEY_FIT_LONG_SECONDS * FRAME_RATE);
         this.#scale = scaleFromKey(key);
         const start = tonicOfKey(key);
         for (const other of key === 'none' ? [key] : [key, ...keys]) {
             const offset = mod(tonicOfKey(other) - start, 12);
-            if (!this.#names.has(offset)) {
-                this.#names.set(offset, other);
-                this.#allowed.push(offset);
+            if (!this.#offsets.includes(offset)) {
+                this.#offsets.push(offset);
+                this.#names.push(other);
             }
         }
 
@@ -262,34 +267,58 @@ export class EnsembleTracker {
             }
         }
         const mean = template.reduce((sum, value) => sum + value, 0) / OCTAVE;
-        // Stored twice over, so the long window's correlation can index it without wrapping: a
-        // modulo per multiply-add made the fit several times slower.
+        // Stored twice over, so the evidence can index it without a modulo per state.
         this.#template = new Float64Array(2 * OCTAVE);
         for (let x = 0; x < 2 * OCTAVE; x++) { this.#template[x] = template[x % OCTAVE] - mean; }
+
+        this.#nd = Math.floor((KEY_FIT_DRIFT_MAX - KEY_FIT_DRIFT_MIN) / KEY_FIT_DRIFT_STEP) + 1;
+        const states = this.#nd * this.#offsets.length;
+        this.#delta = new Float64Array(states);
+        this.#next = new Float64Array(states);
+        this.#best = new Float64Array(states);
+        this.#bestFrom = new Int32Array(states);
+        this.#evidence = new Float64Array(states);
+        for (let s = 0; s < states; s++) {
+            const drift = this.#driftOf(s);
+            this.#delta[s] = s < this.#nd && Math.abs(drift) <= KEY_FIT_START_RANGE
+                ? -(drift ** 2) / (2 * KEY_FIT_START_STD ** 2) : -Infinity;
+        }
+        // Moves up to #near steps cost the cheaper of the Gaussian walk and the jump; beyond, the
+        // jump is always cheaper, which the transition handles in linear time.
+        const costs = [];
+        for (let steps = 0; steps < this.#nd; steps++) {
+            const cents = steps * KEY_FIT_DRIFT_STEP;
+            const walk = cents ** 2 / (2 * KEY_FIT_DRIFT_SIGMA ** 2);
+            const jump = KEY_FIT_JUMP_COST + KEY_FIT_JUMP_SLOPE * cents;
+            if (steps > 0 && walk >= jump) { break; }
+            costs.push(Math.min(walk, jump));
+        }
+        this.#nearCost = Float64Array.from(costs);
+        this.#near = costs.length - 1;
+        this.#horizon = Math.max(1, Math.round(KEY_FIT_HORIZON_SECONDS * FRAME_RATE / HOP));
     }
 
     /**
      * Feed one frame.
      *
      * Frames must arrive in order. Silent frames may be passed (with no frequencies) or left out;
-     * either way the fits stay on their grid of KEY_FIT_HOP_FRAMES.
+     * either way the fits stay on their grid of KEY_FIT_HOP_FRAMES, which starts at the first sample.
      *
      * The caller chooses the samples. Each may carry its own frame, earlier than `frame` (a sample
-     * that only later turned out to belong to a note), and is entered into the windows where it
-     * belongs; a fit that has already been made only takes it into account if it is revised.
-     * Samples outside the f0 range are left out.
+     * that only later turned out to belong to a note): it enters the short windows where it belongs,
+     * and the evidence of the next hop not yet made. Samples outside the f0 range are left out.
      *
      * @param {number} frame the frame of this call; has to increase
      * @param {ArrayLike<number>} frequencies Hz
      * @param {ArrayLike<number>} [frames] the frame of each sample (default: `frame`)
-     * @param {ArrayLike<number>} [tracks] the note (pitch track) of each sample, for finding the
-     *   onsets of notes (default: none; every sample's frame is then a possible key change)
+     * @param {ArrayLike<number>} [tracks] the note (pitch track) of each sample: one vote per note
+     *   per hop, and the onsets a key change can be moved to (default: none; every sample then
+     *   counts 1/KEY_FIT_HOP_FRAMES of a vote, and its frame is a possible key change)
      * @returns {{index:number, frame:number, time:number, keyDrift:number, spread:number,
-     *            keyName:string}[]} the fits that fell due, usually none or one, and
-     *   the earlier fits a key change revised; a fit is identified by its index, counting from 0.
-     *   keyDrift (cents) is NaN when the short window held too few samples or no real peak (and
-     *   until the first fit); spread is NaN when it held too few samples. keyName is the key in
-     *   effect.
+     *            keyName:string}[]} the fits that fell due, usually none or one, preceded by the
+     *   earlier fits the path revised; a fit is identified by its index, counting from 0. keyDrift
+     *   (cents) is NaN when the short window held too few samples or no real peak; spread is NaN
+     *   when it held too few samples. keyName is the key in effect.
      */
     push(frame, frequencies, frames = null, tracks = null) {
         const results = [];
@@ -304,30 +333,42 @@ export class EnsembleTracker {
         }
 
         // Fits due before this frame see only earlier frames.
-        while (this.#nextFitFrame() < frame) {
-            results.push(...this.#fitAt(this.#nextFitFrame()));
+        while (this.#fitFrame(this.#fitCount) < frame) {
+            results.push(...this.#fitAt(this.#fitCount));
         }
         for (const i of usable) {
             this.#add(frameOf(i), frequencies[i], tracks ? tracks[i] : -1);
         }
         // A fit due at exactly this frame includes it.
-        if (this.#nextFitFrame() === frame) {
-            results.push(...this.#fitAt(frame));
+        if (this.#fitFrame(this.#fitCount) === frame) {
+            results.push(...this.#fitAt(this.#fitCount));
         }
         return results;
     }
 
-    #nextFitFrame() {
-        return this.#firstFrame + this.#short + this.#fitCount * KEY_FIT_HOP_FRAMES;
+    /** The last frame of hop `hop`, where its fit is made. */
+    #fitFrame(hop) {
+        return this.#firstFrame + (hop + 1) * HOP - 1;
+    }
+
+    /** The hop a frame lies in (may be negative before the first sample). */
+    #hopOf(frame) {
+        return Math.floor((frame - this.#firstFrame) / HOP);
+    }
+
+    #driftOf(state) {
+        return KEY_FIT_DRIFT_MIN + (state % this.#nd) * KEY_FIT_DRIFT_STEP;
     }
 
     /** Enter one sample, in frame order. Late arrivals only go back a few frames. */
     #add(frame, frequency, track) {
+        const cents = foldedCents(frequency);
         let at = this.#frames.length;
         while (at > this.#head && this.#frames[at - 1] > frame) { at--; }
         this.#frames.splice(at, 0, frame);
-        this.#cents.splice(at, 0, foldedCents(frequency));
+        this.#cents.splice(at, 0, cents);
         this.#tracks.splice(at, 0, track);
+        this.#pending.push({ cents, track, hop: Math.max(this.#hopOf(frame), this.#fitCount) });
         if (track >= 0) {
             // Kept for good: an onset dropped with its samples would reappear, later, with the
             // note's next sample. One entry per note is little even for hours.
@@ -336,26 +377,23 @@ export class EnsembleTracker {
         }
     }
 
-    /** Drop what no fit or revision can need any more. */
-    #expire(frame) {
-        // Samples are kept long enough for a revision, which reaches back a long window, and the short
-        // window of the earliest fit it revises.
-        const edge = frame - this.#long - this.#short;
+    /** Drop what no fit, revision or key-change search can need any more. */
+    #expire(hop) {
+        const oldest = Math.max(0, hop - this.#horizon);   // the oldest fit that can be revised
+        const edge = this.#fitFrame(oldest) - this.#short
+            - Math.round((KEY_FIT_ONSET_SEARCH_SECONDS) * FRAME_RATE) - HOP;
         while (this.#head < this.#frames.length && this.#frames[this.#head] <= edge) { this.#head++; }
         if (this.#head > 4096 && this.#head > this.#frames.length / 2) {
             for (const list of [this.#frames, this.#cents, this.#tracks]) { list.splice(0, this.#head); }
             this.#head = 0;
         }
-        while (this.#segments.length > 1 && this.#segments[1].frame <= edge) { this.#segments.shift(); }
-        // A key change is placed after the start of the long window, so older fits stay as they are.
-        const revisable = frame - this.#long;
-        while (this.#history.length && this.#history[0].frame <= revisable) { this.#history.shift(); }
+        while (this.#changes.length > 1 && this.#changes[1].frame <= edge) { this.#changes.shift(); }
     }
 
-    /** The key (offset from the starting key) in effect at a frame. */
-    #offsetAt(frame) {
-        for (let i = this.#segments.length - 1; ; i--) {
-            if (this.#segments[i].frame <= frame) { return this.#segments[i].offset; }
+    /** The key index in effect at a frame. */
+    #keyAt(frame) {
+        for (let i = this.#changes.length - 1; ; i--) {
+            if (this.#changes[i].frame <= frame) { return this.#changes[i].key; }
         }
     }
 
@@ -368,131 +406,201 @@ export class EnsembleTracker {
         return [start, end];
     }
 
-    /** The fit due at `frame`: returns it, preceded by the fits a key change found there revised. */
-    #fitAt(frame) {
-        this.#expire(frame);
-        const index = this.#fitCount++;
-        const results = [];
-        if (frame >= this.#firstFrame + this.#long) {
-            const previous = this.#fitLong(frame);
-            if (previous !== null) { results.push(...this.#traceBack(frame, previous)); }
+    /** Make hop `hop`: a Viterbi step, the trace-back, and the fits it made or revised. */
+    #fitAt(hop) {
+        this.#fitCount++;
+        this.#expire(hop);
+        this.#collectEvidence(hop);
+        this.#step();
+
+        // The live state, and the path back from it as far as fits can be revised.
+        let state = 0;
+        for (let s = 1; s < this.#delta.length; s++) { if (this.#delta[s] > this.#delta[state]) { state = s; } }
+        const oldest = Math.max(0, hop - this.#horizon);
+        const path = new Int32Array(hop - oldest + 1);
+        path[hop - oldest] = state;
+        for (let h = hop; h > oldest; h--) {
+            path[h - oldest - 1] = this.#back[h - this.#backFirst][path[h - oldest]];
         }
 
-        if (Number.isNaN(this.#fit)) {
-            // No long fit yet: the short window alone, in the starting key.
-            const first = Number.isNaN(this.#startDrift);
-            const record = { index, frame, centre: first ? 0 : this.#startDrift };
-            const result = this.#evaluate(record, first ? KEY_FIT_START_RANGE : KEY_FIT_JUMP, first);
-            if (Number.isFinite(result.keyDrift)) { this.#startDrift = result.keyDrift; }
-            results.push(result);
-        } else {
-            const record = { index, frame, centre: this.#fit - 100 * this.#offset };
-            this.#history.push(record);
-            results.push(this.#evaluate(record, KEY_FIT_JUMP, false));
+        // Where it departs from what was read out before.
+        let diverge = hop;
+        for (let h = oldest; h < hop; h++) {
+            const s = path[h - oldest];
+            if (this.#pathKey[h] !== Math.floor(s / this.#nd) || this.#pathDrift[h] !== this.#driftOf(s)) {
+                diverge = h;
+                break;
+            }
         }
+        for (let h = diverge; h <= hop; h++) {
+            this.#pathKey[h] = Math.floor(path[h - oldest] / this.#nd);
+            this.#pathDrift[h] = this.#driftOf(path[h - oldest]);
+        }
+
+        // Key changes from the divergence on are placed anew. `changed`: the earliest frame where
+        // the key in effect is now different.
+        const removed = [];
+        while (this.#changes.length > 1 && this.#changes[this.#changes.length - 1].hop >= diverge) {
+            removed.push(this.#changes.pop());
+        }
+        const added = [];
+        for (let h = Math.max(diverge, 1); h <= hop; h++) {
+            if (this.#pathKey[h] === this.#pathKey[h - 1]) { continue; }
+            const change = { frame: this.#placeChange(h), key: this.#pathKey[h], hop: h };
+            this.#changes.push(change);
+            added.push(change);
+        }
+        let changed = Infinity;
+        const same = (a, b) => a.frame === b.frame && a.key === b.key;
+        for (const change of removed) { if (!added.some((other) => same(change, other))) { changed = Math.min(changed, change.frame); } }
+        for (const change of added) { if (!removed.some((other) => same(change, other))) { changed = Math.min(changed, change.frame); } }
+
+        // The new fit, and the earlier ones whose short window (fitFrame - short, fitFrame] reaches
+        // a frame whose key changed, or whose path drift moved KEY_FIT_REVISE_CENTS or more from the
+        // drift they were refined around (smaller moves hardly change the refinement).
+        const results = [];
+        for (let h = oldest; h < hop; h++) {
+            if (this.#fitFrame(h) >= changed
+                || Math.abs(this.#pathDrift[h] - this.#refinedAround[h]) >= KEY_FIT_REVISE_CENTS) {
+                results.push(this.#evaluate(h));
+            }
+        }
+        results.push(this.#evaluate(hop));
         return results;
     }
 
-    /**
-     * The long window's fit of key and drift at `frame`. Updates #fit and #offset.
-     *
-     * @returns {number|null} the fit before, if the key changed; otherwise null
-     */
-    #fitLong(frame) {
-        const [start, end] = this.#window(frame, this.#long);
-        if (end - start < KEY_FIT_MIN_DETECTIONS_PER_FRAME * this.#long) { return null; }
+    /** Fill #evidence with the votes of the samples pending for hops up to `hop`. */
+    #collectEvidence(hop) {
+        const votes = [];
+        const counts = new Map();
+        const rest = [];
+        for (const sample of this.#pending) {
+            if (sample.hop > hop) { rest.push(sample); continue; }
+            votes.push(sample);
+            if (sample.track >= 0) { counts.set(sample.track, (counts.get(sample.track) ?? 0) + 1); }
+        }
+        this.#pending = rest;
 
-        // score[k]: the window's histogram against the template shifted by k cents (mod 1200), the
-        // circular cross-correlation the script computes with ifft(fft(h) .* conj(fft(TK))). The
-        // template is doubled, so template[bin + OCTAVE - k] is template[(bin - k) mod OCTAVE].
-        const histogram = new Float64Array(OCTAVE);
-        for (let i = start; i < end; i++) { histogram[mod(Math.round(this.#cents[i]), OCTAVE)]++; }
+        const evidence = this.#evidence.fill(0);
+        const nd = this.#nd;
         const template = this.#template;
-        const score = this.#score.fill(0);
-        for (let bin = 0; bin < OCTAVE; bin++) {
-            const count = histogram[bin];
-            if (count === 0) { continue; }
-            const base = bin + OCTAVE;
-            for (let k = 0; k < OCTAVE; k++) { score[k] += count * template[base - k]; }
-        }
-        const at = (shift) => score[mod(shift, OCTAVE)];
-        const isPeak = (shift) => at(shift) > 0
-            && at(shift - 1) <= at(shift) && at(shift + 1) <= at(shift);
-
-        if (Number.isNaN(this.#fit)) {
-            const shift = firstPeak(at, isPeak);
-            if (Number.isNaN(shift)) { return null; }
-            this.#fit = shift;
-            this.#offset = 0;
-            return null;
-        }
-
-        // Key and drift together: every selected key's real peaks whose drift lies in the range. One
-        // within KEY_FIT_JUMP of the drift before scores KEY_FIT_STAY_BONUS times its peak, so a
-        // jump has to win clearly: a scale a whole tone away shares 5 of 7 notes and outscored the
-        // right one now and then while the choir sang.
-        const drift = this.#fit - 100 * this.#offset;
-        const candidates = [];
-        for (const allowed of this.#allowed) {
-            const step = stepTo(this.#offset, allowed);
-            const base = 100 * (this.#offset + step);
-            for (let candidate = Math.ceil(KEY_FIT_DRIFT_MIN); candidate <= KEY_FIT_DRIFT_MAX; candidate++) {
-                const shift = candidate + base;
-                if (!isPeak(shift)) { continue; }
-                const stay = Math.abs(candidate - drift) <= KEY_FIT_JUMP ? KEY_FIT_STAY_BONUS : 1;
-                candidates.push({ drift: candidate, shift, step, score: at(shift) * stay });
+        for (const { cents, track } of votes) {
+            // One vote per note per hop, shared by its samples; a sample without a note as if it
+            // were one frame of a note.
+            const weight = KEY_FIT_EVIDENCE_WEIGHT / (track >= 0 ? counts.get(track) : HOP);
+            const bin = mod(Math.round(cents), OCTAVE);
+            for (let k = 0; k < this.#offsets.length; k++) {
+                // template[(bin - shift) mod OCTAVE] for shift = drift + 100 * offset, from the
+                // lowest drift up; the doubled template keeps the index in range.
+                const top = mod(bin - KEY_FIT_DRIFT_MIN - 100 * this.#offsets[k], OCTAVE) + OCTAVE;
+                const base = k * nd;
+                for (let i = 0; i < nd; i++) { evidence[base + i] += weight * template[top - i * KEY_FIT_DRIFT_STEP]; }
             }
         }
-        // The best wins; of rivals too close to call, the one nearest the drift before. A key change
-        // and a drift of 100 cents per semitone score exactly alike, so the rivals are judged on
-        // their scores alone and the drift decides: a modulation is read as one, not as a jump in
-        // the drift. The key in effect counts as KEY_FIT_KEEP_BONUS times nearer.
-        let top = 0;
-        for (const candidate of candidates) { top = Math.max(top, candidate.score); }
-        let best = null;
-        const distance = (candidate) => Math.abs(candidate.drift - drift) / (candidate.step === 0 ? KEY_FIT_KEEP_BONUS : 1);
-        for (const candidate of candidates) {
-            if (candidate.score < KEY_FIT_RIVAL_RATIO * top) { continue; }
-            if (best === null || distance(candidate) < distance(best)) { best = candidate; }
+    }
+
+    /** One Viterbi step: #delta becomes the best path score into every state, with back-pointers. */
+    #step() {
+        const nd = this.#nd;
+        const keys = this.#offsets.length;
+        const delta = this.#delta;
+        const best = this.#best;
+        const from = this.#bestFrom;
+        const slope = KEY_FIT_JUMP_SLOPE * KEY_FIT_DRIFT_STEP;
+        const near = this.#near;
+        const nearCost = this.#nearCost;
+
+        // Within each key: the best predecessor of every drift. Jumps (cost J + slope per step) in
+        // two linear sweeps, nearby moves (where the Gaussian walk is cheaper) directly.
+        for (let k = 0; k < keys; k++) {
+            const base = k * nd;
+            let run = -Infinity;
+            let at = -1;
+            for (let i = 0; i < nd; i++) {
+                run -= slope;
+                if (delta[base + i] > run) { run = delta[base + i]; at = i; }
+                best[base + i] = run;
+                from[base + i] = at;
+            }
+            run = -Infinity;
+            at = -1;
+            for (let i = nd - 1; i >= 0; i--) {
+                run -= slope;
+                if (delta[base + i] > run) { run = delta[base + i]; at = i; }
+                if (run > best[base + i]) { best[base + i] = run; from[base + i] = at; }
+            }
+            for (let i = 0; i < nd; i++) {
+                let value = best[base + i] - KEY_FIT_JUMP_COST;
+                let source = from[base + i];
+                const low = Math.max(0, i - near);
+                const high = Math.min(nd - 1, i + near);
+                for (let j = low; j <= high; j++) {
+                    const candidate = delta[base + j] - nearCost[Math.abs(i - j)];
+                    if (candidate > value) { value = candidate; source = j; }
+                }
+                best[base + i] = value;
+                from[base + i] = base + source;
+            }
         }
-        const previous = this.#fit;
-        let changed = false;
-        if (best !== null) {
-            changed = best.step !== 0;
-            this.#offset += best.step;
-            this.#fit = best.shift;
+
+        // Across keys, and the evidence.
+        const next = this.#next;
+        const back = new Int32Array(delta.length);
+        let top = -Infinity;
+        for (let s = 0; s < delta.length; s++) {
+            const k = Math.floor(s / nd);
+            const i = s - k * nd;
+            let value = best[s];
+            let source = from[s];
+            for (let other = 0; other < keys; other++) {
+                if (other === k) { continue; }
+                const candidate = best[other * nd + i] - KEY_FIT_KEY_COST;
+                if (candidate > value) { value = candidate; source = from[other * nd + i]; }
+            }
+            next[s] = value + this.#evidence[s];
+            back[s] = source;
+            if (next[s] > top) { top = next[s]; }
         }
-        return changed ? previous : null;
+        for (let s = 0; s < delta.length; s++) { next[s] -= top; }
+        this.#next = delta;
+        this.#delta = next;
+
+        this.#back.push(back);
+        while (this.#back.length > this.#horizon) {
+            this.#back.shift();
+            this.#backFirst++;
+        }
     }
 
     /**
-     * The long fit has just changed key, from `previous` to #fit. Find where the change began,
-     * enter it, and revise the fits made since.
+     * The frame where the path's key change at hop `hop` begins: the note onset, from
+     * KEY_FIT_ONSET_SEARCH_SECONDS before the hop (but after the change before it) to the end of the
+     * hop, after which the samples fit the new key best compared with the old one.
      */
-    #traceBack(frame, previous) {
-        // The change lies within the long window, and after the change before it.
-        const lower = Math.max(frame - this.#long, this.#segments[this.#segments.length - 1].frame);
-        const [start, end] = this.#window(frame, frame - lower);
-
-        // Per sample, how much better it fits the new key than the old; all of them were judged in
-        // the old key so far.
+    #placeChange(hop) {
+        const end = this.#fitFrame(hop);
+        const hopStart = end - HOP + 1;
+        const previous = this.#changes[this.#changes.length - 1].frame;
+        const lower = Math.max(previous + 1, hopStart - Math.round(KEY_FIT_ONSET_SEARCH_SECONDS * FRAME_RATE));
+        if (lower > hopStart) { return hopStart; }
+        const [start, stop] = this.#window(end, end - lower + 1);
+        const shiftOf = (h) => this.#pathDrift[h] + 100 * this.#offsets[this.#pathKey[h]];
+        const oldShift = shiftOf(hop - 1);
+        const newShift = shiftOf(hop);
         const template = this.#template;
         const gains = [];
-        for (let i = start; i < end; i++) {
+        const candidates = new Set([hopStart]);
+        for (let i = start; i < stop; i++) {
             const bin = mod(Math.round(this.#cents[i]), OCTAVE);
-            gains.push(template[mod(bin - this.#fit, OCTAVE)] - template[mod(bin - previous, OCTAVE)]);
-        }
-        // Candidates: the onsets of notes in the window; without notes, every sample's frame.
-        const candidates = new Set();
-        for (let i = start; i < end; i++) {
+            gains.push(template[mod(bin - newShift, OCTAVE)] - template[mod(bin - oldShift, OCTAVE)]);
             const onset = this.#tracks[i] >= 0 ? this.#onsets.get(this.#tracks[i]) : this.#frames[i];
-            if (onset > lower && onset <= frame) { candidates.add(onset); }
+            if (onset >= lower && onset <= end) { candidates.add(onset); }
         }
-        let boundary = frame;
+        let boundary = hopStart;
         let bestGain = -Infinity;
         for (const candidate of [...candidates].sort((a, b) => a - b)) {
             let gain = 0;
-            for (let i = start; i < end; i++) {
+            for (let i = start; i < stop; i++) {
                 if (this.#frames[i] >= candidate) { gain += gains[i - start]; }
             }
             if (gain > bestGain) {
@@ -500,49 +608,42 @@ export class EnsembleTracker {
                 boundary = candidate;
             }
         }
-
-        this.#segments.push({ frame: boundary, offset: this.#offset });
-        const revised = [];
-        for (const record of this.#history) {
-            if (record.frame < boundary) { continue; }
-            revised.push(this.#evaluate(record, KEY_FIT_JUMP, false));
-        }
-        return revised;
+        return boundary;
     }
 
     /**
-     * The short window's fit at a record's frame: drift within `range` of record.centre, and the
+     * The fit of hop `hop`: the short window's drift within KEY_FIT_JUMP of the path's drift, and the
      * spread. Every sample is judged in the key in effect at its own frame.
      */
-    #evaluate(record, range, first) {
-        const [start, end] = this.#window(record.frame, this.#short);
+    #evaluate(hop) {
+        const frame = this.#fitFrame(hop);
+        const [start, end] = this.#window(frame, this.#short);
         const count = end - start;
         if (this.#scratch.length < count) { this.#scratch = new Float64Array(2 * count); }
         // Cents in the starting key's terms: a sample in a key t semitones higher, lowered by 100 t.
         const cents = this.#scratch;
         for (let i = start; i < end; i++) {
-            cents[i - start] = mod(this.#cents[i] - 100 * this.#offsetAt(this.#frames[i]), OCTAVE);
+            cents[i - start] = mod(this.#cents[i] - 100 * this.#offsets[this.#keyAt(this.#frames[i])], OCTAVE);
         }
 
+        const centre = this.#pathDrift[hop];
+        this.#refinedAround[hop] = centre;
         let drift = NaN;
         let spread = NaN;
         if (count >= KEY_FIT_MIN_DETECTIONS_PER_FRAME * this.#short) {
-            drift = this.#shortDrift(cents, count, record.centre, range, first);
-            spread = this.#spread(cents, count, Number.isFinite(drift) ? drift : record.centre);
+            drift = this.#shortDrift(cents, count, centre);
+            spread = this.#spread(cents, count, Number.isFinite(drift) ? drift : centre);
         }
-
-        const offset = this.#offsetAt(record.frame);
-        const keyName = this.#names.get(mod(offset, 12));
         return {
-            index: record.index, frame: record.frame, time: record.frame * FRAME_DURATION,
-            keyDrift: drift, spread, keyName,
+            index: hop, frame, time: frame * FRAME_DURATION,
+            keyDrift: drift, spread, keyName: this.#names[this.#keyAt(frame)],
         };
     }
 
-    /** The short window's drift: its best real peak within `range` of `centre`, or NaN. */
-    #shortDrift(cents, count, centre, range, first) {
-        const low = Math.ceil(centre - range) - 1;
-        const high = Math.floor(centre + range) + 1;
+    /** The short window's drift: its best real peak within KEY_FIT_JUMP of `centre`, or NaN. */
+    #shortDrift(cents, count, centre) {
+        const low = Math.ceil(centre - KEY_FIT_JUMP) - 1;
+        const high = Math.floor(centre + KEY_FIT_JUMP) + 1;
         const values = new Float64Array(high - low + 1);
         const template = this.#template;
         for (let i = 0; i < count; i++) {
@@ -552,13 +653,10 @@ export class EnsembleTracker {
             }
         }
         const at = (shift) => values[shift - low];
-        const isPeak = (shift) => shift > low && shift < high && at(shift) > 0
-            && at(shift - 1) <= at(shift) && at(shift + 1) <= at(shift);
-        if (first) { return firstPeak(at, isPeak, centre, range); }
         let best = NaN;
         let bestObjective = -Infinity;
         for (let shift = low + 1; shift < high; shift++) {
-            if (!isPeak(shift)) { continue; }
+            if (!(at(shift) > 0 && at(shift - 1) <= at(shift) && at(shift + 1) <= at(shift))) { continue; }
             const objective = at(shift) * moveWeight(shift - centre);
             if (objective > bestObjective) {
                 bestObjective = objective;
@@ -583,26 +681,4 @@ export class EnsembleTracker {
         for (let i = 0; i < count; i++) { residuals[i] = Math.abs(residuals[i] - centre); }
         return medianInPlace(residuals, count);
     }
-}
-
-/**
- * A first fit, with no earlier one to continue from: the best real peak within `range` of
- * `centre`. When another real peak in range scores KEY_FIT_RIVAL_RATIO of it, the window cannot
- * tell which semitone the choir is in, and the candidate nearest to `centre` is taken.
- */
-function firstPeak(at, isPeak, centre = 0, range = KEY_FIT_START_RANGE) {
-    const peaks = [];
-    for (let shift = Math.ceil(centre - range); shift <= centre + range; shift++) {
-        if (isPeak(shift)) { peaks.push(shift); }
-    }
-    if (peaks.length === 0) { return NaN; }
-    const best = Math.max(...peaks.map(at));
-    let chosen = NaN;
-    for (const shift of peaks) {
-        if (at(shift) >= KEY_FIT_RIVAL_RATIO * best
-            && (Number.isNaN(chosen) || Math.abs(shift - centre) < Math.abs(chosen - centre))) {
-            chosen = shift;
-        }
-    }
-    return chosen;
 }
