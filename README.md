@@ -1,31 +1,48 @@
 # Choir-pitch-monitor
-The choir-pitch-monitor is a Web-based tool that shows how well a choir stays in tune. You load a recording of a choir singing a song, and it shows, over the course of the song, how far the ensemble as a whole has drifted from equal temperament and how far the individual voices are spread around each other. A second chart shows the pitches that were detected, so you can see where in the song things went off. It is aimed at choir directors and singers who want to find out where and when a piece sags, and by how much.
+The choir-pitch-monitor is a web tool that shows how well a choir stays in tune. You load a recording of a choir, or record one with your microphone. The tool shows, over the course of the song, how far the whole choir has drifted from equal temperament, and how far the voices are spread around each other. A second chart shows the pitches that were found, so you can see where in the song things went off. It is made for choir directors and singers who want to know where a piece sags, and by how much.
 
-Everything happens on your own device. The recording is analysed in the browser and is never uploaded anywhere.
+Everything happens on your own device. Your audio is analysed in the browser and is never uploaded.
 
 ## Usage
-Use this link [https://birkeeper.github.io/choir-pitch-monitor/pitch_monitor.html](https://birkeeper.github.io/choir-pitch-monitor/pitch_monitor.html) to start the pitch monitor. It should work in many different browsers on many operating systems, including Android, iOS, Windows and MacOS.
+Open [https://birkeeper.github.io/choir-pitch-monitor/pitch_monitor.html](https://birkeeper.github.io/choir-pitch-monitor/pitch_monitor.html). It works in most browsers and devices on Android, iOS, Windows and macOS. For the best experience, use a tablet or laptop.
 
-1. Press the folder button and choose a recording (FLAC, WAV or MP3) of a choir, preferably a single recording of the whole ensemble. The file is decoded and analysed; the progress bar shows how far it is.
-2. Choose the key the song starts in. If the song changes key, tick the keys it changes to under "other keys". The tool needs this to tell a choir that has sunk by a few cents from one that has changed key.
-3. Play the recording. The playhead moves through both charts, and the numbers above the chart show the drift, the spread and the key at that moment.
-4. Move the pointer over a chart (or drag a finger along it on a touch screen) to read the values at any moment. Tap or click to jump there in the recording.
+1. **Load or record.** Press the folder button and choose a FLAC, WAV or MP3 file. Or press the record button to record with your microphone. The microphone button only shows live results, without saving.
+2. **Choose the key.** Pick the key the song starts in. If the song changes key, tick the new keys under "other keys". The tool needs this to tell a choir that sinks a few cents from a choir that changes key.
+3. **Play and look.** The playhead moves through both charts. The numbers above the charts show drift, spread and key at that moment.
+4. **Look closer.** Move the pointer over a chart, or touch it, to read the values at that moment. Click or tap to jump there.
+5. **Save a recording.** After you stop, give the take a name and press the download button to get a FLAC file.
 
-What is shown:
-- **drift**: how far the ensemble as a whole sits above or below equal-tempered pitch (A = 440 Hz), in cents. A choir that goes flat shows as a line sinking below 0. A hundred cents is a semitone.
-- **spread**: how far the sounding voices lie apart from the ensemble's pitch, in cents. A tight ensemble has a low spread.
-- **pitch**: the detected pitches over time. Each pitch is coloured from green to red by how far it is from the nearest note of the key in equal temperament, drift included.
-- **smoothness**: the window over which drift and spread are measured. A shorter window follows quick changes, a longer one is steadier.
-- **zoom**: a fisheye zoom of the time axis around the pointer, or the playhead, to look closely at a stretch of the song.
+### Moving through the song
+- While the song is paused, drag along a chart to scroll. On a touch screen, use two fingers. Scrolling does not move the playhead. Click or tap to jump.
+- Use the slider next to the play button to move quickly through the song.
+- Change the playback speed or the output device (below the slider.
 
-Both charts are causal: the value shown at a moment uses only the audio up to that moment, as a live display would.
+### Keyboard
+| Key | Action |
+|---|---|
+| Space | Play or pause |
+| R | Start a recording, or stop it |
+| M | Turn live monitoring on or off |
+| Home / End | Go to the start or the end |
 
-The first time you run it, the application downloads the analysis model and the TensorFlow.js library. After that it is stored in cache and the application can also run offline.
+### What is shown
+- **drift**: how far the whole choir is above or below equal-tempered pitch (A = 440 Hz), in cents. A choir that goes flat shows as a line below 0. A hundred cents is one semitone.
+- **spread**: how far the voices are apart from each other, in cents. A tight choir has a low spread.
+- **pitch**: the pitches that were found over time. The colour goes from green to red with the distance to the nearest note of the key, drift included.
+- **smoothness**: the time window for drift and spread. A short window follows quick changes. A long window is steadier.
+- **zoom**: a magnifying lens on the time axis around the pointer or the playhead. Use it to look closely at a part of the song.
 
-It is possible to install the app to the home screen of your smartphone by using "Add to Home Screen". When you do that, it will behave more like a full screen app. However, if you want to have a good user experience, run the app on a tablet or laptop.
+The first time, the app downloads the analysis model and necessary file. After that they are stored in the cache, so the app also works offline.
+
+You can add the app to the home screen of your phone or tablet, or install it on your computer. It then opens in its own window, like a normal app.
+- **iOS (Safari):** tap the Share button, choose "Add to Home Screen", then tap "Add".
+- **Android (Chrome):** tap the menu button (three dots), choose "Install app" or "Add to Home screen", then confirm.
+- **Windows (Chrome or Edge):** click the install icon at the right end of the address bar, or open the menu and choose "Install Choir Pitch Monitor" (Chrome) or "Apps" > "Install this site as an app" (Edge). Then click "Install".
+- **macOS (Chrome or Edge):** do the same as on Windows.
+- **macOS (Safari):** choose "File" > "Add to Dock", then click "Add".
 
 <p align='center'>
-    <img src="./icons/Screenshot_v1.0.0.png" style="display: block; margin: auto; width: 100%;" />
+    <img src="./icons/Screenshot_v1.1.0.png" style="display: block; margin: auto; width: 100%;" />
 </p>
 
 ## How it works
