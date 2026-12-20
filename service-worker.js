@@ -20,6 +20,17 @@ const PRECACHE = [
     "./version.js",
     "./manifest.json",
     "./icons/pitchmonitor-icon.svg",
+    // Linked in the page: the favicon and the iOS home screen icons.
+    "./icons/pitchmonitor-icon-16.png",
+    "./icons/pitchmonitor-icon-120.png",
+    "./icons/pitchmonitor-icon-152.png",
+    "./icons/pitchmonitor-icon-167.png",
+    "./icons/pitchmonitor-icon-180.png",
+    // The artwork of the media session (lock screen and system media controls).
+    "./icons/pitchmonitor-icon-square-128.png",
+    "./icons/pitchmonitor-icon-square-256.png",
+    "./icons/pitchmonitor-icon-square-512.png",
+    "./icons/pitchmonitor-icon-square-1024.png",
     "./js/audio-source.js",
     "./js/icons.js",
     "./js/microphone.js",
