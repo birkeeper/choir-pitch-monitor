@@ -701,7 +701,8 @@ function renderControls() {
 
     elements.record.innerHTML = recording ? getPauseSvg(ICON_SIZE_PX) : getRecordSvg(ICON_SIZE_PX);
     const recordLabel = recording ? 'Pause recording' : paused ? 'Resume recording' : 'Record';
-    elements.record.title = recordLabel;
+    elements.record.title = recording || paused ? recordLabel : `${recordLabel} (R)`;
+    elements.stop.title = 'Stop (R)';
     elements.record.setAttribute('aria-label', recordLabel);
     elements.record.disabled = busy;
     elements.stop.disabled = busy || !(recording || paused);
@@ -1195,9 +1196,15 @@ applyZoom();
 
 elements.pause.addEventListener('click', togglePlayback);
 // The icon follows what the audio is doing, not the click, so it is right however playback starts or stops.
-elements.audio.addEventListener('play', () => { elements.pauseLabel.innerHTML = getPauseSvg(ICON_SIZE_PX); });
+elements.audio.addEventListener('play', () => {
+    elements.pauseLabel.innerHTML = getPauseSvg(ICON_SIZE_PX);
+    elements.pauseLabel.title = 'Pause (Space)';
+});
 for (const type of ['pause', 'ended', 'emptied']) {
-    elements.audio.addEventListener(type, () => { elements.pauseLabel.innerHTML = getPlaySvg(ICON_SIZE_PX); });
+    elements.audio.addEventListener(type, () => {
+        elements.pauseLabel.innerHTML = getPlaySvg(ICON_SIZE_PX);
+        elements.pauseLabel.title = 'Play (Space)';
+    });
 }
 elements.audio.addEventListener('ended', () => {
     elements.audio.currentTime = 0;
@@ -1227,8 +1234,9 @@ for (const type of ['timeupdate', 'seeked', 'loadedmetadata', 'durationchange'])
 // media keys of a computer) a title, artwork and the player's controls. Without it the system
 // shows only the page's title, and a scrubber it cannot position.
 const mediaSession = 'mediaSession' in navigator ? navigator.mediaSession : null;
+// Square, without rounded corners: the system rounds the artwork itself.
 const MEDIA_ARTWORK = [1024, 512, 256, 128].map((size) => ({
-    src: `./icons/pitchmonitor-icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png',
+    src: `./icons/pitchmonitor-icon-square-${size}.png`, sizes: `${size}x${size}`, type: 'image/png',
 }));
 
 /** The title the system shows for the recording on the audio player; null for none. */
@@ -1279,7 +1287,7 @@ if (mediaSession) {
 }
 
 // --- keyboard shortcuts -----------------------------------------------------------------------
-// Space plays or pauses, R records (pauses and resumes a recording), M toggles live monitoring, and
+// Space plays or pauses, R starts a recording and stops it, M toggles live monitoring, and
 // Home and End go to the start and the end of the recording. They work wherever the focus is,
 // except in a field that takes the keys itself (the name of a take, a menu, a check box; a
 // slider keeps Home and End), and are ignored with Ctrl, Alt or Meta held, which belong to the
@@ -1301,6 +1309,10 @@ document.addEventListener('keydown', (event) => {
         // A slider uses Home and End but not Space; a check box uses Space but not Home and End.
         const taken = target.type === 'range' ? ['Home', 'End'] : [' '];
         if (taken.includes(event.key)) { return; }
+    } else if (target === elements.key) {
+        // The starting key menu, closed or open, takes only the keys that choose a key (none of its
+        // entries begins with R or M, so type-ahead does not need them).
+        if (!/^[rm]$/i.test(event.key)) { return; }
     } else if (TYPING_TARGETS.has(target.tagName) || target.isContentEditable) {
         return;
     }
@@ -1311,7 +1323,8 @@ document.addEventListener('keydown', (event) => {
             if (!event.repeat && playerAvailable()) { togglePlayback(); }
             break;
         case 'r': case 'R':
-            if (!event.repeat) { elements.record.click(); }
+            // R starts a recording and stops it; the button beside it pauses and resumes.
+            if (!event.repeat) { (state === 'recording' || state === 'paused' ? elements.stop : elements.record).click(); }
             break;
         case 'm': case 'M':
             if (!event.repeat) { elements.micToggle.click(); }

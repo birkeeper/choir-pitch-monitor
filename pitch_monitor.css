@@ -53,7 +53,10 @@
 }
 
 .status .progress {
-    flex: 0 1 200px;
+    /* A width, not a flex basis: the status takes its size from its content, and an empty bar only
+       counts with a width of its own. */
+    width: 200px;
+    flex: 0 1 auto;
     min-width: 3rem;
 }
 
