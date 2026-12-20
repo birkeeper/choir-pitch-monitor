@@ -23,6 +23,7 @@ export class TimeAxis {
     #viewStart = 0;      // s, the window on show
     #viewEnd = 0;
     #live = false;       // the window follows the end of a growing recording
+    #playing = false;    // the audio is playing: the window follows the playhead
     #plotWidth = TIME_DEFAULT_PLOT_WIDTH;   // px, which sets how long the window is
     #frames = 0;
     #zoom = 1;           // fisheye magnification at the focus; 1 is a linear axis
@@ -90,7 +91,6 @@ export class TimeAxis {
         const first = Math.min(Math.max(0, start), Math.max(0, this.#duration - span));
         this.#viewStart = first;
         this.#viewEnd = first + span;
-        this.#lens.rangeX([this.#viewStart, this.#viewEnd]);
     }
 
     /** Move the window on a page if the playhead has left it (or is about to). */
@@ -102,6 +102,20 @@ export class TimeAxis {
 
     /** While true, the window shows the end of the recording as it grows. */
     setLive(live) { this.#live = live; }
+
+    /** Whether the audio is playing. */
+    setPlaying(playing) { this.#playing = playing; }
+
+    /** The window can be panned by the user only while it is not following anything. */
+    get canPan() { return !this.#playing && !this.#live && this.#duration > 0; }
+
+    /** Move the window by `seconds`, as far as the recording allows. The playhead stays where it is. */
+    panBy(seconds) {
+        if (!this.canPan) { return; }
+        const before = this.#viewStart;
+        this.#setView(before + seconds);
+        if (this.#viewStart !== before) { this.#notify(); }
+    }
 
     /**
      * A recording that has grown (a take being recorded): a new length, with the playhead and the
@@ -182,19 +196,15 @@ export class TimeAxis {
     }
 
     /**
-     * Distance from the focus to the edge of the lens on the side of `delta` (seconds from the
-     * focus): D_max, or the distance to the edge of the window if that is nearer.
+     * The normalised distance from the focus, or null if the lens leaves the time alone (no zoom, or
+     * outside it). The lens reaches D_max to both sides of the focus, wherever the focus is: near the
+     * edge of the window or the end of the recording it runs on past the edge, so that the
+     * magnification stays symmetrical around the focus. The part past the edge is simply not shown.
      */
-    #reach(delta, focus) {
-        return Math.min(FISHEYE_D_MAX, delta >= 0 ? this.#viewEnd - focus : focus - this.#viewStart);
-    }
-
-    /** The normalised distance from the focus, or null if the lens leaves the time alone (no zoom, or outside it). */
     #lensDistance(seconds, focus) {
         const delta = seconds - focus;
-        const reach = this.#reach(delta, focus);
-        if (this.#zoom <= 1 || reach <= 0 || Math.abs(delta) >= reach) { return null; }
-        return Math.abs(delta) / reach;
+        if (this.#zoom <= 1 || Math.abs(delta) >= FISHEYE_D_MAX) { return null; }
+        return Math.abs(delta) / FISHEYE_D_MAX;
     }
 
     /**

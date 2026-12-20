@@ -296,6 +296,7 @@ async function analyse(file) {
     debugInfo(`${source.info.name} - ${formatDuration(source.duration)}, `
         + `${source.info.decodedChannels} channel(s) decoded to mono at ${SAMPLE_RATE} Hz`);
     elements.audio.src = source.objectUrl;
+    setMediaTitle(source.info.name);
     elements.player.classList.remove('d-none');
     elements.speed.value = '1';
     applyPlaybackRate();
@@ -811,6 +812,7 @@ async function beginSession(record) {
     session = null;
     elements.audio.pause();
     elements.audio.removeAttribute('src');
+    setMediaTitle(null);
     elements.audio.load();
     elements.player.classList.add('d-none');
     showRecording(null);
@@ -885,6 +887,7 @@ async function pauseRecording() {
     debugGaps(live);
     take = new Take(file, { rate: live.rate, channels: live.channels, frames });
     elements.audio.src = take.playbackUrl();
+    setMediaTitle(defaultTakeName(session?.startedAt));
     // The playhead stays at the end of what is recorded, where the charts are looking; playing it
     // from there starts again from the beginning.
     elements.audio.addEventListener('loadedmetadata', () => {
@@ -899,6 +902,7 @@ async function pauseRecording() {
 async function resumeRecording() {
     elements.audio.pause();
     elements.audio.removeAttribute('src');
+    setMediaTitle(null);
     elements.audio.load();
     take?.release();
     take = null;
@@ -945,6 +949,7 @@ async function stopRecording() {
     session.frames = result.frames;
     session.audioSeconds = take.duration;
     elements.audio.src = take.playbackUrl();
+    setMediaTitle(defaultTakeName(session.startedAt));
     elements.player.classList.remove('d-none');
     elements.inputFormat.textContent = describeFormat(take.rate, take.channels);
     // The name of the download starts as the time the take was begun, and can be changed.
@@ -1035,6 +1040,19 @@ function encodeFlac() {
         };
         encoder.onerror = (event) => { encoder.terminate(); reject(new Error(event.message || 'FLAC encoding failed')); };
         encoder.postMessage({ type: 'ENCODE', wav: TAKE_WAV, flac: TAKE_FLAC });
+    });
+}
+
+// The title the system shows is the name given to the take, as it is when play is pressed. The
+// name cannot be changed while the take plays.
+function showTakeNameAsTitle() {
+    if (!take) { return; }
+    setMediaTitle(cleanFileName(elements.downloadName.value, defaultTakeName(session?.startedAt)));
+}
+elements.audio.addEventListener('play', showTakeNameAsTitle);
+for (const type of ['play', 'pause', 'ended', 'emptied']) {
+    elements.audio.addEventListener(type, () => {
+        elements.downloadName.disabled = !elements.audio.paused;
     });
 }
 
@@ -1195,11 +1213,126 @@ elements.progress.addEventListener('change', () => {
     seek(Number(elements.progress.value));
 });
 elements.audio.addEventListener('play', followPlayback);
+for (const type of ['play', 'pause', 'ended', 'emptied']) {
+    elements.audio.addEventListener(type, () => axis.setPlaying(!elements.audio.paused));
+}
 // A cursor left behind by a finger would hold the zoom away from the playhead.
 elements.audio.addEventListener('play', () => axis.clearHeldCursor());
 for (const type of ['timeupdate', 'seeked', 'loadedmetadata', 'durationchange']) {
     elements.audio.addEventListener(type, showPlayhead);
 }
+
+// --- lock screen and system media controls ---------------------------------------------------
+// The Media Session API gives the system (the iOS lock screen and Control Center, Android, the
+// media keys of a computer) a title, artwork and the player's controls. Without it the system
+// shows only the page's title, and a scrubber it cannot position.
+const mediaSession = 'mediaSession' in navigator ? navigator.mediaSession : null;
+const MEDIA_ARTWORK = [1024, 512, 256, 128].map((size) => ({
+    src: `./icons/pitchmonitor-icon-${size}.png`, sizes: `${size}x${size}`, type: 'image/png',
+}));
+
+/** The title the system shows for the recording on the audio player; null for none. */
+function setMediaTitle(title) {
+    if (!mediaSession) { return; }
+    mediaSession.metadata = title === null ? null : new MediaMetadata({
+        title,
+        artist: 'Choir Pitch Monitor',
+        artwork: MEDIA_ARTWORK,
+    });
+}
+
+/** Tell the system where the player is, so that its scrubber and times are right. */
+function updateMediaPosition() {
+    const { duration, currentTime, playbackRate } = elements.audio;
+    if (!mediaSession || !Number.isFinite(duration) || duration <= 0) { return; }
+    try {
+        mediaSession.setPositionState({
+            duration,
+            playbackRate: playbackRate > 0 ? playbackRate : 1,
+            position: Math.min(Math.max(0, currentTime), duration),
+        });
+    } catch {
+        // A value the browser rejects (a rate it cannot report) only costs the scrubber.
+    }
+}
+
+if (mediaSession) {
+    const handlers = {
+        play: () => elements.audio.play().catch((error) => {
+            if (error.name !== 'AbortError') { console.warn('playback failed:', error); }
+        }),
+        pause: () => elements.audio.pause(),
+        seekto: (details) => {
+            if (Number.isFinite(details.seekTime)) { seek(details.seekTime); }
+        },
+    };
+    for (const [action, handler] of Object.entries(handlers)) {
+        try {
+            mediaSession.setActionHandler(action, handler);
+        } catch {
+            // An action this browser does not know.
+        }
+    }
+    for (const type of ['loadedmetadata', 'durationchange', 'seeked', 'ratechange', 'play', 'pause']) {
+        elements.audio.addEventListener(type, updateMediaPosition);
+    }
+}
+
+// --- keyboard shortcuts -----------------------------------------------------------------------
+// Space plays or pauses, R records (pauses and resumes a recording), M toggles live monitoring, and
+// Home and End go to the start and the end of the recording. They work wherever the focus is,
+// except in a field that takes the keys itself (the name of a take, a menu, a check box; a
+// slider keeps Home and End), and are ignored with Ctrl, Alt or Meta held, which belong to the
+// browser.
+const TYPING_TARGETS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+const NON_TYPING_INPUTS = new Set(['range', 'checkbox']);
+let spaceHandled = false; // a button would otherwise also be pressed when Space is released
+
+function playerAvailable() {
+    return !elements.player.classList.contains('d-none')
+        && !elements.player.classList.contains('inactive')
+        && elements.audio.hasAttribute('src');
+}
+
+document.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) { return; }
+    const target = event.target;
+    if (target.tagName === 'INPUT' && NON_TYPING_INPUTS.has(target.type)) {
+        // A slider uses Home and End but not Space; a check box uses Space but not Home and End.
+        const taken = target.type === 'range' ? ['Home', 'End'] : [' '];
+        if (taken.includes(event.key)) { return; }
+    } else if (TYPING_TARGETS.has(target.tagName) || target.isContentEditable) {
+        return;
+    }
+
+    switch (event.key) {
+        case ' ':
+            spaceHandled = true;
+            if (!event.repeat && playerAvailable()) { togglePlayback(); }
+            break;
+        case 'r': case 'R':
+            if (!event.repeat) { elements.record.click(); }
+            break;
+        case 'm': case 'M':
+            if (!event.repeat) { elements.micToggle.click(); }
+            break;
+        case 'Home':
+            if (playerAvailable()) { seek(0); }
+            break;
+        case 'End':
+            if (playerAvailable() && Number.isFinite(elements.audio.duration)) { seek(elements.audio.duration); }
+            break;
+        default:
+            return;
+    }
+    event.preventDefault();
+});
+document.addEventListener('keyup', (event) => {
+    if (event.key === ' ' && spaceHandled) {
+        spaceHandled = false;
+        event.preventDefault();
+    }
+});
 
 // --- updates --------------------------------------------------------------------------------
 // The same method as the choir practice app. A new service worker installs in the background and

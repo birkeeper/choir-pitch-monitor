@@ -46,6 +46,31 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* The status ends the message line: its bar is as long as the level meter (200 px) and can only
+   shrink. Only on a really narrow screen does it move to a line of its own. */
+.status {
+    min-width: 5rem;
+}
+
+.status .progress {
+    flex: 0 1 200px;
+    min-width: 3rem;
+}
+
+@media (max-width: 420px) {
+    .status-line {
+        flex-wrap: wrap;
+    }
+
+    .status-line .status {
+        /* Its own line, but no longer than before: the bar keeps its 200 px at most. */
+        flex: 0 1 auto;
+        max-width: calc(100% - 1rem);
+        margin-left: 0.5rem;
+        margin-top: 0.25rem;
+    }
+}
+
 audio {
     max-width: 100%;
 }
@@ -172,10 +197,51 @@ audio {
 }
 
 /* The key menu, unfolded while a new recording waits for its key to be chosen. */
+/* It floats over what lies below, like the other keys' menu, instead of pushing it down. */
+.setting:has(select.choosing) {
+    position: relative;
+}
+
 .setting select.choosing {
-    vertical-align: top;
-    border-color: var(--bs-primary);
-    box-shadow: 0 0 0 0.2rem rgba(var(--bs-primary-rgb), 0.35);
+    position: absolute;
+    top: 100%;
+    z-index: 1000;
+    border-color: var(--bs-body-color);
+    box-shadow: 0 0 0 0.2rem rgba(var(--bs-body-color-rgb), 0.35);
+}
+
+/* The highlight is white, never the browser's or Bootstrap's blue. A listbox shows its chosen
+   option in blue while it has focus and grey while it has not; this makes both the same white. */
+.setting select option:checked,
+.setting select:focus option:checked {
+    background: var(--bs-body-color) linear-gradient(0deg, var(--bs-body-color), var(--bs-body-color));
+    color: var(--bs-body-bg);
+}
+
+.setting select:focus,
+.key-menu-button:focus,
+.key-menu-button:focus-visible {
+    outline: none;
+    border-color: var(--bs-body-color);
+    box-shadow: 0 0 0 0.2rem rgba(var(--bs-body-color-rgb), 0.35);
+}
+
+.key-menu .dropdown-item:hover,
+.key-menu .dropdown-item:focus,
+.key-menu .dropdown-item:active {
+    background-color: rgba(var(--bs-body-color-rgb), 0.15);
+    color: var(--bs-body-color);
+}
+
+.key-menu .form-check-input:checked {
+    background-color: var(--bs-body-color);
+    border-color: var(--bs-body-color);
+    --bs-form-check-bg-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%23212529' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='m6 10 3 3 6-6'/%3e%3c/svg%3e");
+}
+
+.key-menu .form-check-input:focus {
+    border-color: var(--bs-body-color);
+    box-shadow: 0 0 0 0.2rem rgba(var(--bs-body-color-rgb), 0.35);
 }
 
 /* The recording and output device menus: styled like the other selects, and allowed to shrink. */

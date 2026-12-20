@@ -145,40 +145,93 @@ export class TimeChart {
         axis.subscribe(() => this.#onAxisChange());
         const inside = (x) => x >= MARGIN.left && x <= MARGIN.left + this.plotWidth;
 
-        // Mouse and pen: the cursor is where the pointer hovers; a click seeks.
+        // Mouse and pen: the cursor is where the pointer hovers; a click seeks. While the audio is
+        // paused, dragging pans the window, and the click that ends a drag does not seek.
+        // Touch: one finger scrubs the cursor and a tap seeks; while the audio is paused, two
+        // fingers dragging along the chart pan the window. The window follows the playhead while
+        // the audio plays, so then nothing pans.
+        const fingers = new Map(); // pointerId -> x of each finger that is down
+        let press = null;    // {id, x, viewStart, moved}: the mouse button or the first finger
+        let panning = null;  // {x, viewStart}: the midpoint of two fingers when they went down
+        let dragged = false; // the last mouse press was a drag: its click must not seek
+        const isTouch = (event) => event.pointerType === 'touch';
+        const midpoint = () => [...fingers.values()].reduce((sum, x) => sum + x, 0) / fingers.size;
+        const panTo = (x, from) => {
+            axis.setCursor(null);
+            axis.panBy(from.viewStart + ((from.x - x) / this.plotWidth) * axis.viewSpan - axis.viewStart);
+        };
+
+        canvas.addEventListener('pointerdown', (event) => {
+            this.#lastPointerType = event.pointerType;
+            dragged = false;
+            if (event.pointerType === 'mouse' && event.button !== 0) { return; }
+            if (axis.duration <= 0) { return; }
+            if (isTouch(event)) {
+                fingers.set(event.pointerId, event.offsetX);
+                canvas.setPointerCapture(event.pointerId);
+                if (fingers.size === 2 && axis.canPan) {
+                    // The second finger turns the touch into a pan, not a tap or a scrub.
+                    if (press) { press.moved = true; }
+                    panning = { x: midpoint(), viewStart: axis.viewStart };
+                    axis.setCursor(null);
+                } else if (fingers.size === 1) {
+                    press = { id: event.pointerId, x: event.offsetX, moved: false };
+                    if (inside(event.offsetX)) { axis.setCursor(this.#cursorTime(event.offsetX)); }
+                }
+                return;
+            }
+            if (!axis.canPan) { return; }
+            press = { id: event.pointerId, x: event.offsetX, viewStart: axis.viewStart, moved: false };
+            canvas.setPointerCapture(event.pointerId);
+        });
         canvas.addEventListener('pointermove', (event) => {
-            if (event.pointerType === 'touch') { return; }
+            if (isTouch(event)) {
+                if (!fingers.has(event.pointerId)) { return; }
+                fingers.set(event.pointerId, event.offsetX);
+                if (panning) { panTo(midpoint(), panning); return; }
+                if (press?.id !== event.pointerId) { return; }
+                if (Math.abs(event.offsetX - press.x) > TAP_SLOP) { press.moved = true; }
+                if (inside(event.offsetX)) { axis.setCursor(this.#cursorTime(event.offsetX)); }
+                return;
+            }
+            if (press?.id === event.pointerId) {
+                if (Math.abs(event.offsetX - press.x) > TAP_SLOP) { press.moved = true; }
+                if (press.moved) {
+                    dragged = true;
+                    panTo(event.offsetX, press);
+                    return;
+                }
+            }
             axis.setCursor(inside(event.offsetX) ? this.#cursorTime(event.offsetX) : null);
         });
         canvas.addEventListener('pointerleave', (event) => {
-            if (event.pointerType !== 'touch') { axis.setCursor(null); }
+            if (!isTouch(event)) { axis.setCursor(null); }
         });
         canvas.addEventListener('click', (event) => {
-            // A touch is handled by the pointer events below, which tell a tap from a drag.
-            if (this.#lastPointerType === 'touch') { return; }
+            // A touch is handled by the pointer events, which tell a tap from a drag.
+            if (this.#lastPointerType === 'touch' || dragged) { return; }
             const time = this.#timeShownAt(event.offsetX);
             if (axis.duration > 0 && time <= axis.duration) { onSeek(time); }
         });
 
-        // Touch: a drag along the chart moves the cursor (scrubbing); a tap seeks. When the finger is
-        // lifted the cursor stays a moment, so that the tooltip can be read.
-        let touch = null; // {id, x, moved} while a finger is down
-        canvas.addEventListener('pointerdown', (event) => {
-            this.#lastPointerType = event.pointerType;
-            if (event.pointerType !== 'touch' || axis.duration <= 0) { return; }
-            touch = { id: event.pointerId, x: event.offsetX, moved: false };
-            canvas.setPointerCapture(event.pointerId);
-            if (inside(event.offsetX)) { axis.setCursor(this.#cursorTime(event.offsetX)); }
-        });
-        canvas.addEventListener('pointermove', (event) => {
-            if (event.pointerType !== 'touch' || touch?.id !== event.pointerId) { return; }
-            if (Math.abs(event.offsetX - touch.x) > TAP_SLOP) { touch.moved = true; }
-            if (inside(event.offsetX)) { axis.setCursor(this.#cursorTime(event.offsetX)); }
-        });
+        // A finger that is lifted leaves the cursor a moment, so that the tooltip can be read.
         const lift = (event, cancelled) => {
-            if (event.pointerType !== 'touch' || touch?.id !== event.pointerId) { return; }
-            const tapped = !touch.moved && !cancelled && axis.cursor !== null;
-            touch = null;
+            if (!isTouch(event)) {
+                if (press?.id === event.pointerId) { press = null; }
+                return;
+            }
+            if (!fingers.delete(event.pointerId)) { return; }
+            if (panning) {
+                // The finger left behind must not seek or scrub when it is lifted in turn.
+                if (fingers.size < 2) { panning = null; }
+                if (press) { press.moved = true; }
+            }
+            if (press?.id !== event.pointerId) {
+                if (fingers.size === 0) { press = null; }
+                return;
+            }
+            const tapped = !press.moved && !cancelled && axis.cursor !== null;
+            press = null;
             if (tapped) { onSeek(axis.cursor); }
             axis.releaseCursorAfter(TOUCH_CURSOR_HOLD_MS);
         };

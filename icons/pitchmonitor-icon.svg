@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Choir Pitch Monitor">
-<rect width="512" height="512" fill="#212529"/>
+<rect width="512" height="512" rx="112" fill="#000"/>
 <g transform="translate(0,-30)" fill="none" stroke="#f8f9fa" stroke-linecap="round" stroke-linejoin="round">
 <g stroke-width="3">
 <line x1="56" y1="168" x2="456" y2="168"/>

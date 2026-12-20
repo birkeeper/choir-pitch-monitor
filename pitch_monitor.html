@@ -9,6 +9,11 @@
     <link rel='stylesheet' href='pitch_monitor.css'>
     <link rel='manifest' href='manifest.json' />
     <link rel="icon" href="./icons/pitchmonitor-icon-16.png" />
+    <!-- iOS rounds the corners of its home screen icon itself, so these are square. -->
+    <link rel="apple-touch-icon" href="./icons/pitchmonitor-icon-180.png" />
+    <link rel="apple-touch-icon" sizes="167x167" href="./icons/pitchmonitor-icon-167.png" />
+    <link rel="apple-touch-icon" sizes="152x152" href="./icons/pitchmonitor-icon-152.png" />
+    <link rel="apple-touch-icon" sizes="120x120" href="./icons/pitchmonitor-icon-120.png" />
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <meta name="robots" content="noindex">
 </head>
@@ -32,19 +37,21 @@
 
     <!-- Load and analyse -->
     <div class="d-flex flex-column align-items-left mt-2 border border-2 rounded-2 w-100">
-        <div class="d-flex flex-row align-items-center mt-2 w-100">
+        <div class="status-line d-flex flex-row align-items-center mt-2 mb-2 w-100">
             <input type="file" id="audio_input" accept=".flac,.wav,.mp3,audio/*" class="d-none">
             <label id="audio_input-label" for="audio_input"
                    class="button-label flex-grow-0 flex-shrink-0 align-items-center ms-2"
                    title="Load recording" aria-label="Load recording"></label>
             <button id="cancel" class="button-label flex-grow-0 flex-shrink-0 ms-2 d-none">Cancel</button>
-            <div id="message" class="flex-grow-1 mx-2">Choose a FLAC, WAV or MP3 recording.</div>
-        </div>
-        <div class="d-flex flex-row align-items-center my-2 w-100">
-            <div class="progress flex-grow-1 ms-2" role="progressbar" style="height: 1rem">
-                <div id="progressBar" class="progress-bar" style="width: 0%"></div>
+            <div id="message" class="flex-grow-1 flex-shrink-1 mx-2" style="min-width: 0">Choose a FLAC, WAV or MP3 recording.</div>
+            <!-- The status: a bar of the level meter's length that may shrink, and its text. On a
+                 really narrow screen it moves to a line of its own (see .status). -->
+            <div class="status d-flex flex-row align-items-center flex-grow-0 flex-shrink-1 me-2">
+                <div class="progress" role="progressbar" style="height: 1rem">
+                    <div id="progressBar" class="progress-bar" style="width: 0%"></div>
+                </div>
+                <span id="progressLabel" class="flex-grow-0 flex-shrink-0 ms-2 text-nowrap">idle</span>
             </div>
-            <span id="progressLabel" class="flex-grow-0 flex-shrink-0 mx-2 text-nowrap">idle</span>
         </div>
         <div id="player" class="d-flex flex-row align-items-center mb-2 w-100">
             <button id="pause" class="d-none">Pause</button>
