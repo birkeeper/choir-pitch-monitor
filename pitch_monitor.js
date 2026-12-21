@@ -165,6 +165,7 @@ const axis = new TimeAxis();
 const seek = (seconds) => {
     // The live edge is the only place to look while the microphone is being analysed.
     if (state === 'live' || state === 'recording') { return; }
+    restingPlayhead = null;
     elements.audio.currentTime = seconds;
     showPlayhead();
 };
@@ -188,6 +189,11 @@ let live = null;
 /** The take on disk (paused, stopped), else null. */
 let take = null;
 let microphone = null;
+// Where the playhead rests after a take or a live session is stopped: at its end, where the charts
+// were looking, rather than back at the start. A take's audio cannot be positioned until its metadata
+// has loaded, and a live session has no audio at all, so the playhead is held here until then (or
+// until a seek). Null when the playhead follows the audio.
+let restingPlayhead = null;
 let changing = false;           // a transition between states is under way
 let flacBusy = false;           // a FLAC file is being made
 let worker = null;
@@ -295,6 +301,7 @@ async function analyse(file) {
         session.source?.dispose();
         session = null;
     }
+    restingPlayhead = null;
     elements.player.classList.add('d-none');
     showRecording(null);
     askForKey();
@@ -548,7 +555,8 @@ function applyPlaybackRate() {
 function showPlayhead() {
     // While the microphone is analysed the playhead is the live edge, the newest frame.
     const liveEdge = state === 'live' || state === 'recording';
-    axis.setPlayhead(liveEdge ? (session?.audioSeconds ?? 0) : (elements.audio.currentTime || 0));
+    axis.setPlayhead(liveEdge ? (session?.audioSeconds ?? 0)
+        : (restingPlayhead ?? (elements.audio.currentTime || 0)));
     const ensemble = session?.ensemble;
     const index = ensemble ? latestIndex(ensemble.time, axis.playhead + 1e-9) : -1;
     elements.driftNow.textContent = formatCents(index >= 0 ? ensemble.keyDrift[index] : NaN, true);
@@ -854,6 +862,7 @@ async function beginSession(record, keyAsked = false) {
     take = null;
     session?.source?.dispose();
     session = null;
+    restingPlayhead = null;
     elements.audio.pause();
     elements.audio.removeAttribute('src');
     setMediaTitle(null);
@@ -993,7 +1002,15 @@ async function stopRecording() {
     session.peaks = finished.store.toPeaks();
     session.frames = result.frames;
     session.audioSeconds = take.duration;
+    // The playhead stays at the end, as after a pause; playing starts again from the beginning.
+    restingPlayhead = take.duration;
     elements.audio.src = take.playbackUrl();
+    elements.audio.addEventListener('loadedmetadata', () => {
+        if (restingPlayhead === null) { return; }   // sought elsewhere in the meantime
+        restingPlayhead = null;
+        elements.audio.currentTime = elements.audio.duration;
+        showPlayhead();
+    }, { once: true });
     setMediaTitle(defaultTakeName(session.startedAt));
     elements.player.classList.remove('d-none');
     elements.inputFormat.textContent = describeFormat(take.rate, take.channels);
@@ -1020,6 +1037,8 @@ async function stopLiveSession() {
     session.peaks = finished.store.toPeaks();
     session.frames = result.frames;
     session.audioSeconds = result.frames * FRAME_DURATION;
+    // The playhead stays at the end, where the charts were looking.
+    restingPlayhead = session.audioSeconds;
     elements.inputFormat.textContent = '';
     setState('idle');
     showRecording(session);
