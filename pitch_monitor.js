@@ -25,7 +25,9 @@ import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
 import { trackEnsemble } from './worker/ensemble-pipeline.js';
 import { TimeAxis } from './js/time-axis.js';
-import { latestIndex, formatCents } from './js/time-chart.js';
+import { latestIndex, formatCents, traceColor } from './js/time-chart.js';
+import { watchMiniMode } from './js/mini-mode.js';
+import { MiniStrip } from './js/mini-strip.js';
 import { EnsembleChart } from './js/ensemble-chart.js';
 import { PitchChart } from './js/pitch-chart.js';
 import { buildPitchData } from './js/pitch-data.js';
@@ -34,10 +36,16 @@ import {
     DEFAULT_THRESHOLD, DEFAULT_REFINE, FISHEYE_MAGNIFICATION_MAX,
     KEY_FIT_SMOOTHNESS_MIN, KEY_FIT_SMOOTHNESS_MAX, KEY_FIT_SMOOTHNESS_STEP,
     KEY_FIT_SMOOTHNESS_DEFAULT, PLAYBACK_RATE_MIN, PLAYBACK_RATE_MAX, PLAYBACK_RATE_STEP,
+    DRIFT_YELLOW, DRIFT_RED, SPREAD_YELLOW, SPREAD_RED,
 } from './constants.js';
 
 // Set by version.js, which the page loads before this module; it also names the service worker's cache.
 const VERSION = self.APP_VERSION;
+
+// The minimised view on show: 'h' (a strip along the top), 'v' (turned, along the left edge) or ''
+// (the page). Set by watchMiniMode near the end of this module; declared here because functions that
+// run while the module starts (updateOtherKeys, renderControls) look at it.
+let miniMode = '';
 
 const elements = {
     version: document.getElementById('version'),
@@ -83,6 +91,21 @@ const elements = {
     chartTooltip: document.getElementById('chartTooltip'),
     pitchChart: document.getElementById('pitchChart'),
     pitchTooltip: document.getElementById('pitchTooltip'),
+    miniRecord: document.getElementById('miniRecord'),
+    miniDownload: document.getElementById('miniDownload'),
+    miniMic: document.getElementById('miniMic'),
+    miniKeyBox: document.getElementById('miniKeyBox'),
+    miniKeyLabel: document.getElementById('miniKeyLabel'),
+    miniKey: document.getElementById('miniKey'),
+    miniOtherKeysBox: document.getElementById('miniOtherKeysBox'),
+    miniOtherKeysLabel: document.getElementById('miniOtherKeysLabel'),
+    miniOtherKeys: document.getElementById('miniOtherKeys'),
+    miniOtherKeysButton: document.getElementById('miniOtherKeysButton'),
+    miniOtherKeysMenu: document.getElementById('miniOtherKeysMenu'),
+    miniStrip: document.getElementById('miniStrip'),
+    miniDrift: document.getElementById('miniDrift'),
+    miniSpread: document.getElementById('miniSpread'),
+    miniAlert: document.getElementById('miniAlert'),
 };
 
 const ICON_SIZE_PX = 24;
@@ -92,6 +115,9 @@ elements.record.innerHTML = getRecordSvg(ICON_SIZE_PX);
 elements.stop.innerHTML = getStopSvg(ICON_SIZE_PX);
 elements.micToggle.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
 elements.download.innerHTML = getDownloadSvg(ICON_SIZE_PX);
+elements.miniRecord.innerHTML = getRecordSvg(ICON_SIZE_PX);
+elements.miniDownload.innerHTML = getDownloadSvg(ICON_SIZE_PX);
+elements.miniMic.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
 
 elements.version.textContent = VERSION;
 
@@ -100,10 +126,12 @@ for (const key of KEY_SIGNATURES) {
     option.value = key;
     option.textContent = key;
     elements.key.appendChild(option);
+    elements.miniKey.appendChild(option.cloneNode(true));
 }
 elements.key.value = 'none';
 // The other keys are a menu of check boxes, so that any number can be ticked.
 const otherKeyBoxes = [];
+const miniOtherKeyBoxes = [];   // their copies in the strip's menu, in the same order
 for (const key of KEY_SIGNATURES) {
     if (key === 'none') { continue; }
     const item = document.createElement('label');
@@ -115,6 +143,12 @@ for (const key of KEY_SIGNATURES) {
     item.append(box, key);
     elements.otherKeys.appendChild(item);
     otherKeyBoxes.push(box);
+    // The same choice in the strip: a native menu where the system has one for several entries
+    // (iPadOS, iOS), else a copy of this menu (see the minimised view below).
+    elements.miniOtherKeys.appendChild(new Option(key, key));
+    const miniItem = item.cloneNode(true);
+    elements.miniOtherKeysMenu.appendChild(miniItem);
+    miniOtherKeyBoxes.push(miniItem.querySelector('input'));
 }
 updateOtherKeys();
 
@@ -136,6 +170,7 @@ const seek = (seconds) => {
 };
 const ensembleChart = new EnsembleChart(elements.chart, elements.chartTooltip, axis, seek);
 const pitchChart = new PitchChart(elements.pitchChart, elements.pitchTooltip, axis, seek);
+const miniStrip = new MiniStrip(elements.miniStrip, axis, seek, () => miniMode === 'v');
 
 /** Everything about the recording currently loaded. Null until one is analysed. */
 let session = null;
@@ -174,6 +209,7 @@ function alertUser(message, variant = 'danger', id = null, onClosed = null) {
     close.setAttribute('data-bs-dismiss', 'alert');
     wrapper.appendChild(close);
     elements.alerts.appendChild(wrapper);
+    if (miniMode && variant !== 'info') { noteMiniAlert(message, variant); }
 }
 
 /**
@@ -386,6 +422,7 @@ function showRecording(newSession) {
     if (!newSession) {
         ensembleChart.setData(null);
         pitchChart.setData(null);
+        miniStrip.setData(null);
         showPlayhead();
         return;
     }
@@ -434,7 +471,9 @@ function applyEnsemble(result) {
     session.pitches = buildPitchData(result.samples, session.ensemble, key, session.frames);
     ensembleChart.setData(session.ensemble);
     pitchChart.setData(session.pitches);
+    miniStrip.setData(session.ensemble);
     showPlayhead();
+    renderMiniValues();
 }
 
 /** The smoothness in seconds, from the slider (which snaps to its steps), shown beside it. */
@@ -482,6 +521,7 @@ function updateOtherKeys() {
     const keys = selectedOtherKeys();
     elements.otherKeysButton.textContent = keys.length > 0 ? keys.join(', ') : 'none';
     if (key === 'none') { hideOtherKeys(); }
+    renderMiniControls();
 }
 
 function selectedOtherKeys() {
@@ -721,6 +761,7 @@ function renderControls() {
 
     elements.downloadRow.classList.toggle('d-none', state !== 'stopped' || !take);
     elements.download.disabled = flacBusy || busy;
+    renderMiniControls();
 }
 
 let replaceToast = null;         // the toast asking about replacing a take, while it is on show
@@ -785,6 +826,8 @@ function askReplaceTake() {
 /** A finished take that was never downloaded is not thrown away without asking. */
 async function confirmReplaceTake() {
     if (!take || take.downloaded) { return true; }
+    // The strip has no room for the toast; the system's dialog has.
+    if (miniMode) { return window.confirm('The recording has not been downloaded. Replace it?'); }
     return askReplaceTake();
 }
 
@@ -803,7 +846,7 @@ function leaveMicrophone() {
  * Start a new session (live or a take), replacing everything on show, on the open microphone.
  * @param {boolean} record
  */
-async function beginSession(record) {
+async function beginSession(record, keyAsked = false) {
     live?.abort();
     live = null;
     // The files of the last take have to be gone before a new one is started.
@@ -818,7 +861,8 @@ async function beginSession(record) {
     elements.player.classList.add('d-none');
     showRecording(null);
     clearDebugInfo();
-    askForKey();
+    // The strip's buttons ask for the key straight from the click (see askForKeyFromStrip).
+    if (!keyAsked) { askForKey(); }
 
     session = { source: null, frames: 0, audioSeconds: 0, startedAt: new Date() };
     live = new LiveSession({
@@ -988,14 +1032,19 @@ async function stopLiveSession() {
  * about replacing a take, because iOS only lets audio start from the click itself.
  */
 async function startSession(record) {
+    // Taken at once, in the click: whether the strip has already asked for the key.
+    const keyAsked = miniKeyAsked;
+    miniKeyAsked = false;
     const wasOpen = microphone !== null;
     const opened = openMicrophone();
+    // In the strip the question is the system's dialog, which should not meet the microphone's prompt.
+    if (miniMode && !(await opened)) { return; }
     if (!(await confirmReplaceTake())) {
         if ((await opened) && !wasOpen) { closeMicrophone(); }
         return;
     }
     if (!(await opened)) { return; }
-    await beginSession(record);
+    await beginSession(record, keyAsked);
 }
 
 elements.micToggle.addEventListener('click', () => guarded(async () => {
@@ -1286,6 +1335,201 @@ if (mediaSession) {
     }
 }
 
+// --- the minimised view -----------------------------------------------------------------------
+// A strip for a conductor's glance (see js/mini-mode.js): record and stop, download, live monitoring,
+// the keys, and the drift and spread as two coloured bands with their values. Its buttons stand in for
+// the page's own, which stay where they are, hidden, and keep all the state.
+
+// The record or microphone button of the strip has already asked for the key, from the click itself.
+let miniKeyAsked = false;
+const miniMessages = [];   // what the page showed as alerts while the strip was on show
+// Apple's touch devices draw a menu of several entries themselves; elsewhere such a menu is a list box.
+const NATIVE_MULTI_SELECT = navigator.maxTouchPoints > 1 && /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
+elements.miniOtherKeys.classList.toggle('d-none', !NATIVE_MULTI_SELECT);
+elements.miniOtherKeysButton.classList.toggle('d-none', NATIVE_MULTI_SELECT);
+
+const isTaking = () => state === 'recording' || state === 'paused';
+
+/** The strip's buttons and keys, following the page's (see renderControls). */
+function renderMiniControls() {
+    if (!miniMode) { return; }
+    const taking = isTaking();
+    // One button records and stops; a take that was paused in the page is stopped from here.
+    elements.miniRecord.innerHTML = taking ? getStopSvg(ICON_SIZE_PX) : getRecordSvg(ICON_SIZE_PX);
+    const recordLabel = taking ? 'Stop recording' : 'Record';
+    elements.miniRecord.title = `${recordLabel} (R)`;
+    elements.miniRecord.setAttribute('aria-label', recordLabel);
+    elements.miniRecord.disabled = taking ? elements.stop.disabled : elements.record.disabled;
+
+    elements.miniMic.innerHTML = state === 'live' ? getMicSvg(ICON_SIZE_PX) : getEmptyMicSvg(ICON_SIZE_PX);
+    elements.miniMic.setAttribute('aria-pressed', String(state === 'live'));
+    elements.miniMic.disabled = elements.micToggle.disabled;
+
+    elements.miniDownload.classList.toggle('d-none', elements.downloadRow.classList.contains('d-none'));
+    elements.miniDownload.disabled = elements.download.disabled;
+
+    elements.miniKey.value = elements.key.value;
+    const others = selectedOtherKeys();
+    const othersDisabled = elements.otherKeysButton.disabled;
+    elements.miniOtherKeysLabel.textContent = others.length > 0 ? `+${others.length}` : '+';
+    elements.miniOtherKeysBox.title = `Other keys: ${others.length > 0 ? others.join(', ') : 'none'}`;
+    elements.miniOtherKeysBox.classList.toggle('disabled', othersDisabled);
+    elements.miniOtherKeys.disabled = othersDisabled;
+    elements.miniOtherKeysButton.disabled = othersDisabled;
+    otherKeyBoxes.forEach((box, index) => {
+        const option = elements.miniOtherKeys.options[index];
+        option.selected = box.checked;
+        option.disabled = box.disabled;
+        miniOtherKeyBoxes[index].checked = box.checked;
+        miniOtherKeyBoxes[index].disabled = box.disabled;
+    });
+    if (othersDisabled) { closeMiniMenu(); }
+    renderMiniValues();
+}
+
+/**
+ * The values beside the bands -- at the cursor while there is one, else at the playhead -- each in the
+ * colour of its band, and the key: while the microphone is in use the key the choir is in, otherwise
+ * the starting key.
+ */
+function renderMiniValues() {
+    if (!miniMode) { return; }
+    const ensemble = session?.ensemble;
+    const atCursor = axis.cursor !== null;
+    const time = axis.cursor ?? axis.playhead;
+    const index = ensemble ? latestIndex(ensemble.time, time + 1e-9) : -1;
+    showMiniValue(elements.miniDrift, index >= 0 ? ensemble.keyDrift[index] : NaN, true,
+        DRIFT_YELLOW, DRIFT_RED, atCursor);
+    showMiniValue(elements.miniSpread, index >= 0 ? ensemble.spread[index] : NaN, false,
+        SPREAD_YELLOW, SPREAD_RED, atCursor);
+
+    const listening = state === 'live' || isTaking();
+    // Until the first fit the starting key is all there is to show.
+    elements.miniKeyLabel.textContent = listening && index >= 0 ? ensemble.keyName[index] : elements.key.value;
+    elements.miniKeyBox.title = listening ? 'Current key (tap to change the starting key)' : 'Starting key';
+}
+
+function showMiniValue(element, value, signed, yellow, red, atCursor) {
+    element.textContent = formatCents(value, signed);
+    element.style.color = Number.isFinite(value) ? traceColor(yellow, red, value) : '';
+    element.classList.toggle('at-cursor', atCursor && Number.isFinite(value));
+}
+
+/**
+ * A session started from the strip asks for the key at once, from the click: the label pulses until a
+ * key is chosen, and where the browser lets a script open a menu (Chrome, Edge) the menu opens. Not
+ * when a question about the last take comes first: the key stays as it is if that is answered "no".
+ */
+function askForKeyFromStrip() {
+    if (take && !take.downloaded) { return; }
+    askForKey();
+    miniKeyAsked = true;
+    renderMiniControls();
+    try {
+        elements.miniKey.showPicker?.();
+    } catch {
+        // Refused (Safari): the pulsing label asks instead.
+    }
+}
+
+elements.miniRecord.addEventListener('click', () => {
+    if (isTaking()) { elements.stop.click(); return; }
+    if (elements.record.disabled) { return; }
+    askForKeyFromStrip();
+    elements.record.click();
+});
+
+elements.miniMic.addEventListener('click', () => {
+    if (elements.micToggle.disabled) { return; }
+    if (state !== 'live') { askForKeyFromStrip(); }
+    elements.micToggle.click();
+});
+
+// The page's download, with the name it suggests (the time the take was begun).
+elements.miniDownload.addEventListener('click', () => elements.download.click());
+
+elements.miniKey.addEventListener('change', () => {
+    elements.key.value = elements.miniKey.value;
+    elements.key.dispatchEvent(new Event('change'));
+});
+// Closing the menu on the entry already chosen is a choice too: 'none' may be the right key.
+elements.miniKey.addEventListener('blur', foldKey);
+
+/** Tick the page's other keys as `checked(index)` says, and let the page take it from there. */
+function setOtherKeys(checked) {
+    otherKeyBoxes.forEach((box, index) => {
+        if (!box.disabled) { box.checked = checked(index); }
+    });
+    elements.otherKeys.dispatchEvent(new Event('change'));
+}
+
+elements.miniOtherKeys.addEventListener('change', () => {
+    setOtherKeys((index) => elements.miniOtherKeys.options[index].selected);
+});
+elements.miniOtherKeysMenu.addEventListener('change', () => {
+    setOtherKeys((index) => miniOtherKeyBoxes[index].checked);
+});
+
+/** The strip's menu of other keys, beside the strip: below it, or right of it when it is turned. */
+function openMiniMenu() {
+    const menu = elements.miniOtherKeysMenu;
+    menu.classList.add('show');
+    const box = elements.miniOtherKeysBox.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const [left, top] = miniMode === 'v' ? [box.right + 4, box.bottom - height] : [box.left, box.bottom + 4];
+    menu.style.left = `${clamp(left, 4, Math.max(4, window.innerWidth - width - 4))}px`;
+    menu.style.top = `${clamp(top, 4, Math.max(4, window.innerHeight - height - 4))}px`;
+}
+
+function closeMiniMenu() {
+    elements.miniOtherKeysMenu.classList.remove('show');
+}
+
+elements.miniOtherKeysButton.addEventListener('click', () => {
+    if (elements.miniOtherKeysMenu.classList.contains('show')) { closeMiniMenu(); } else { openMiniMenu(); }
+});
+document.addEventListener('pointerdown', (event) => {
+    if (!elements.miniOtherKeysMenu.classList.contains('show')) { return; }
+    if (elements.miniOtherKeysMenu.contains(event.target) || elements.miniOtherKeysBox.contains(event.target)) { return; }
+    closeMiniMenu();
+});
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { closeMiniMenu(); }
+});
+
+/** A message the page showed as an alert: the strip shows a mark, and a tap on it the messages. */
+function noteMiniAlert(message, variant) {
+    miniMessages.push(message);
+    const alert = elements.miniAlert;
+    // Red once anything was an error; yellow while there have only been warnings.
+    const warning = variant === 'warning' && (alert.classList.contains('d-none') || alert.classList.contains('warning'));
+    alert.classList.toggle('warning', warning);
+    alert.classList.remove('d-none');
+    alert.title = message;
+}
+
+function clearMiniAlerts() {
+    miniMessages.length = 0;
+    elements.miniAlert.classList.add('d-none');
+}
+
+elements.miniAlert.addEventListener('click', () => {
+    const text = miniMessages.join('\n\n');
+    clearMiniAlerts();
+    window.alert(text);
+});
+
+axis.subscribe(renderMiniValues);
+watchMiniMode((mode) => {
+    miniMode = mode;
+    closeMiniMenu();
+    hideOtherKeys();
+    // The page shows its own alerts again.
+    if (!mode) { clearMiniAlerts(); }
+    renderMiniControls();
+});
+
 // --- keyboard shortcuts -----------------------------------------------------------------------
 // Space plays or pauses, R starts a recording and stops it, M toggles live monitoring, and
 // Home and End go to the start and the end of the recording. They work wherever the focus is,
@@ -1309,7 +1553,7 @@ document.addEventListener('keydown', (event) => {
         // A slider uses Home and End but not Space; a check box uses Space but not Home and End.
         const taken = target.type === 'range' ? ['Home', 'End'] : [' '];
         if (taken.includes(event.key)) { return; }
-    } else if (target === elements.key) {
+    } else if (target === elements.key || target === elements.miniKey) {
         // The starting key menu, closed or open, takes only the keys that choose a key (none of its
         // entries begins with R or M, so type-ahead does not need them).
         if (!/^[rm]$/i.test(event.key)) { return; }

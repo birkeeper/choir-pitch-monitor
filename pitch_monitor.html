@@ -18,6 +18,37 @@
     <meta name="robots" content="noindex">
 </head>
 <body>
+<!-- The minimised view: a thin strip shown instead of the page when the window is very short (along
+     the top) or very narrow (turned, along the left edge). See js/mini-mode.js. Its controls stand in
+     for the page's own, which stay where they are, hidden. -->
+<div id="mini" class="mini">
+    <div class="mini-controls">
+        <button id="miniRecord" class="button-label mini-button" title="Record (R)" aria-label="Record"></button>
+        <button id="miniDownload" class="button-label mini-button d-none" title="Download the recording as FLAC" aria-label="Download the recording as FLAC"></button>
+        <button id="miniMic" class="button-label mini-button" aria-pressed="false" title="Live monitoring (M)" aria-label="Live monitoring"></button>
+        <!-- The keys: a label with a native menu laid invisibly over it, so that the system draws the
+             menu, upright and outside the strip. -->
+        <div id="miniKeyBox" class="mini-picker" title="Starting key">
+            <span id="miniKeyLabel" class="mini-picker-label">none</span>
+            <select id="miniKey" class="mini-picker-select" aria-label="Starting key"></select>
+        </div>
+        <div id="miniOtherKeysBox" class="mini-picker" title="Other keys">
+            <span id="miniOtherKeysLabel" class="mini-picker-label">+</span>
+            <select id="miniOtherKeys" class="mini-picker-select d-none" multiple aria-label="Other keys"></select>
+            <button id="miniOtherKeysButton" type="button" class="mini-picker-select d-none" aria-label="Other keys"></button>
+        </div>
+    </div>
+    <canvas id="miniStrip" class="mini-strip" aria-label="Ensemble drift and spread over time"></canvas>
+    <div class="mini-values">
+        <div class="mini-value"><span class="mini-value-name">drift</span><span id="miniDrift" class="mini-value-number">&ndash;</span></div>
+        <div class="mini-value"><span class="mini-value-name">spread</span><span id="miniSpread" class="mini-value-number">&ndash;</span></div>
+    </div>
+    <button id="miniAlert" class="mini-alert d-none" aria-label="Show the message">!</button>
+</div>
+<!-- The other keys' menu of the strip where there is no native one (see #miniOtherKeysButton): upright,
+     outside the strip, so that it is neither turned nor clipped by it. -->
+<div id="miniOtherKeysMenu" class="dropdown-menu key-menu" role="group" aria-label="Other keys"></div>
+
 <div class="container-fluid d-flex flex-column align-items-center w-100">
 
     <div class="d-flex flex-row align-items-center mt-2 border border-2 rounded-2 w-100">

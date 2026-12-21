@@ -274,3 +274,189 @@ audio {
     width: 100%;
     max-width: 200px;
 }
+
+/* --- The minimised view (see js/mini-mode.js) ---------------------------------------------------
+   A strip just thick enough for its buttons, in place of the page: along the top when the window is very short, and
+   turned a quarter anticlockwise along the left edge when it is very narrow, so that its start (the
+   controls) is at the bottom and its end (the values) at the top. Whatever the window has beyond the
+   strip stays blank. --viewport-width and --viewport-height are set from JavaScript. */
+.mini {
+    display: none;
+}
+
+body[data-mini] {
+    overflow: hidden;
+}
+
+body[data-mini] .container-fluid.d-flex {
+    display: none !important;
+}
+
+/* The buttons (a 24 px icon and 4 px padding), a 4 px margin on each side and the 1 px border. */
+:root {
+    --mini-button: 32px;
+    --mini-thickness: calc(var(--mini-button) + 2 * 4px + 1px);
+}
+
+body[data-mini] .mini {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    width: var(--viewport-width, 100vw);
+    height: min(var(--mini-thickness), var(--viewport-height, 100vh));
+    background: var(--bs-body-bg);
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+/* Turned about its top left corner, then moved down by its length: its left end ends up at the
+   bottom of the window, and its bottom edge (and border) on the right. */
+body[data-mini="v"] .mini {
+    width: var(--viewport-height, 100vh);
+    height: min(var(--mini-thickness), var(--viewport-width, 100vw));
+    transform-origin: top left;
+    transform: translateY(var(--viewport-height, 100vh)) rotate(-90deg);
+}
+
+.mini-controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.mini-button {
+    padding: 4px;
+    flex: 0 0 auto;
+}
+
+/* A key: a label, with the native menu laid invisibly over it to take the taps. */
+.mini-picker {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.6rem;
+    height: var(--mini-button);
+    padding: 0 6px;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 4px;
+    flex: 0 0 auto;
+}
+
+.mini-picker-label {
+    font-weight: 600;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.mini-picker.disabled {
+    opacity: 0.45;
+}
+
+.mini-picker-select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+    border: none;
+    padding: 0;
+    /* At least 16 px, or iOS zooms the page in when the menu is opened. */
+    font-size: 16px;
+}
+
+.mini-picker.disabled .mini-picker-select {
+    cursor: default;
+}
+
+/* The starting key is waiting to be chosen (as the unfolded menu does in the page). */
+body:has(#key.choosing) #miniKeyBox {
+    border-color: var(--bs-body-color);
+    animation: mini-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes mini-pulse {
+    from { box-shadow: 0 0 0 0 rgba(var(--bs-body-color-rgb), 0.6); }
+    to { box-shadow: 0 0 0 0.3rem rgba(var(--bs-body-color-rgb), 0); }
+}
+
+.mini-strip {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    cursor: crosshair;
+    touch-action: none;
+}
+
+/* Names and numbers in two columns, the numbers right-aligned. Both columns are only as wide as
+   their content, so that the bands take all the rest. */
+.mini-values {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-content: space-between;
+    align-items: baseline;
+    column-gap: 0.25rem;
+    flex: 0 0 auto;
+    line-height: 1;
+}
+
+.mini-value {
+    display: contents;
+}
+
+.mini-value-name {
+    font-size: 0.7rem;
+    color: var(--bs-secondary-color);
+}
+
+.mini-value-number {
+    text-align: right;
+    font-size: 1rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* The values at the cursor (under the mouse or a finger) rather than at the playhead. */
+.mini-value-number.at-cursor {
+    font-style: italic;
+}
+
+/* A message that the page would show as an alert; a tap shows it. */
+.mini-alert {
+    align-self: center;
+    flex: 0 0 auto;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    font-weight: 700;
+    background: var(--bs-danger);
+    color: #fff;
+}
+
+.mini-alert.warning {
+    background: var(--bs-warning);
+    color: #000;
+}
+
+/* The other keys' menu of the strip, where there is no native one. Bootstrap's dropdown-menu rules
+   come after this style sheet, so the id is needed to place it. */
+#miniOtherKeysMenu {
+    position: fixed;
+    z-index: 1100;
+    max-height: calc(var(--viewport-height, 100vh) - 8px);
+    overflow-y: auto;
+    margin: 0;
+}

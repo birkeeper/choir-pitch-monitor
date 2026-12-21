@@ -47,6 +47,8 @@ const PRECACHE = [
     "./js/ensemble-chart.js",
     "./js/pitch-chart.js",
     "./js/pitch-data.js",
+    "./js/mini-mode.js",
+    "./js/mini-strip.js",
     "./worker/analysis-worker.js",
     "./worker/salience-model.js",
     "./worker/backend.js",
