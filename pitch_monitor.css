@@ -398,11 +398,12 @@ body:has(#key.choosing) #miniKeyBox {
     touch-action: none;
 }
 
-/* Names and numbers in two columns, the numbers right-aligned in a fixed width. The bands take all
-   the rest. */
+/* Names and numbers in two columns, the numbers right-aligned in a column of fixed width: room for
+   the widest value, "-250 ¢" (the lowest drift), upright or italic, whatever is shown ('–' too), so
+   that the bands keep their length. The bands take all the rest. */
 .mini-values {
     display: grid;
-    grid-template-columns: auto auto;
+    grid-template-columns: auto 3.6rem;
     align-content: space-between;
     align-items: baseline;
     column-gap: 0.25rem;
@@ -420,9 +421,6 @@ body:has(#key.choosing) #miniKeyBox {
 }
 
 .mini-value-number {
-    /* Room for the widest value, "-250 ¢" (the lowest drift), upright or italic: the bands keep
-       their length whatever the values. */
-    min-width: 3.4rem;
     text-align: right;
     font-size: 1rem;
     font-weight: 700;
