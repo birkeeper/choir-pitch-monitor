@@ -274,3 +274,26 @@ audio {
     width: 100%;
     max-width: 200px;
 }
+
+/* The loudness switches: light (the text colour) with a dark knob when on, like the check boxes of
+   the other keys, instead of Bootstrap's blue; the focus ring and knob stay neutral too. */
+#loudnessSetting .form-check-input:checked {
+    background-color: var(--bs-body-color);
+    border-color: var(--bs-body-color);
+    --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23212529'/%3e%3c/svg%3e");
+}
+
+#loudnessSetting .form-check-input:focus {
+    border-color: var(--bs-body-color);
+    box-shadow: 0 0 0 0.2rem rgba(var(--bs-body-color-rgb), 0.35);
+}
+
+#loudnessSetting .form-check-input:focus:not(:checked) {
+    --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='rgba%28255, 255, 255, 0.25%29'/%3e%3c/svg%3e");
+}
+
+/* The gain applied to a take, beside the loudness switch. */
+.readout-gain {
+    font-variant-numeric: tabular-nums;
+    color: var(--bs-secondary-color);
+}

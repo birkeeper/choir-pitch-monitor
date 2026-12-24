@@ -2,7 +2,9 @@
 // tracks, and show the ensemble's drift, spread and key and the pitches of the tracks.
 //
 // A microphone session is either live (analysed, nothing kept) or a take (analysed and written to
-// disk, to be played back and downloaded as FLAC); see the states below.
+// disk, to be played back and downloaded as FLAC); see the states below. A take can be played and
+// downloaded raw, with its loudest peak raised to -2 dBFS, or raised further with the claps turned
+// down (the loudness switches; worker/take-gain.js).
 //
 // Everything after the worker's salience map is causal and fed frame by frame (worker/pitch-tracker.js
 // and worker/ensemble.js, run by worker/ensemble-pipeline.js), so a recording is reviewed with
@@ -16,7 +18,7 @@ import {
 import { Microphone, listDevices } from './js/microphone.js';
 import { LiveSession } from './js/live-session.js';
 import {
-    Take, openTakeFile, removeStaleTakeFiles, TAKE_WAV, TAKE_FLAC,
+    Take, openTakeFile, removeStaleTakeFiles, TAKE_WAV, flacFileName, playbackFileName,
 } from './js/take-recorder.js';
 import { LevelMeter } from './js/level-meter.js';
 import { keepScreenOn } from './js/wake-lock.js';
@@ -58,6 +60,10 @@ const elements = {
     totalTime: document.getElementById('totalTime'),
     outputSetting: document.getElementById('outputDeviceSetting'),
     outputDevice: document.getElementById('outputDevice'),
+    loudnessSetting: document.getElementById('loudnessSetting'),
+    loudness: document.getElementById('loudness'),
+    claps: document.getElementById('claps'),
+    gainValue: document.getElementById('gainValue'),
     record: document.getElementById('record'),
     stop: document.getElementById('stop'),
     inputDevice: document.getElementById('inputDevice'),
@@ -155,6 +161,7 @@ let take = null;
 let microphone = null;
 let changing = false;           // a transition between states is under way
 let flacBusy = false;           // a FLAC file is being made
+let rendering = null;           // the worker making a copy to play, while it does
 let worker = null;
 let analysing = false;
 let decoding = false;
@@ -240,6 +247,15 @@ function debugGaps(session) {
     const { count, frames } = session.gaps;
     const total = count ? ` (${((frames / session.rate) * 1000).toFixed(1)} ms in all)` : '';
     debugInfo(`gaps filled with silence: ${count}${total}`);
+}
+
+/** Debug: the levels a take was measured at while it was recorded, and the gains they give. */
+function debugLevels(current) {
+    if (!DEBUG || !current) { return; }
+    const db = (value) => (value > 0 ? `${(20 * Math.log10(value)).toFixed(1)} dBFS` : 'none');
+    const gain = (mode) => `${(20 * Math.log10(current.gain(mode))).toFixed(1)} dB`;
+    debugInfo(`levels: peak ${db(current.levels.peak)}, voice ${db(current.levels.voice)}; `
+        + `gain ${gain('loudness')}, with claps turned down ${gain('claps')}`);
 }
 
 /** Start the panel afresh for a new recording. */
@@ -721,6 +737,12 @@ function renderControls() {
 
     elements.downloadRow.classList.toggle('d-none', state !== 'stopped' || !take);
     elements.download.disabled = flacBusy || busy;
+
+    // The loudness belongs to a take (paused or finished). The download reads the switches as it
+    // starts, so they wait for it.
+    elements.loudnessSetting.classList.toggle('d-none', !take || !(paused || state === 'stopped'));
+    elements.loudness.disabled = flacBusy || changing;
+    elements.claps.disabled = flacBusy || changing;
 }
 
 let replaceToast = null;         // the toast asking about replacing a take, while it is on show
@@ -793,6 +815,7 @@ function leaveMicrophone() {
     live?.abort();
     live = null;
     closeMicrophone();
+    cancelRendering();
     take?.dispose();
     take = null;
     elements.inputFormat.textContent = '';
@@ -807,6 +830,7 @@ async function beginSession(record) {
     live?.abort();
     live = null;
     // The files of the last take have to be gone before a new one is started.
+    cancelRendering();
     await take?.dispose();
     take = null;
     session?.source?.dispose();
@@ -883,10 +907,11 @@ function setLiveLabel(status = null) {
 }
 
 async function pauseRecording() {
-    const { file, frames } = await live.pause();
+    const { file, frames, levels } = await live.pause();
     stopMeter();
     debugGaps(live);
-    take = new Take(file, { rate: live.rate, channels: live.channels, frames });
+    take = new Take(file, { rate: live.rate, channels: live.channels, frames, levels });
+    debugLevels(take);
     elements.audio.src = take.playbackUrl();
     setMediaTitle(defaultTakeName(session?.startedAt));
     // The playhead stays at the end of what is recorded, where the charts are looking; playing it
@@ -898,6 +923,8 @@ async function pauseRecording() {
     setState('paused');
     setLiveLabel();
     showPlayhead();
+    // The raw take plays at once; a louder copy replaces it when it is ready.
+    applyLoudness();
 }
 
 async function resumeRecording() {
@@ -905,6 +932,9 @@ async function resumeRecording() {
     elements.audio.removeAttribute('src');
     setMediaTitle(null);
     elements.audio.load();
+    // The copies were made of the take so far: it is about to grow.
+    cancelRendering();
+    await take?.dropDerived();
     take?.release();
     take = null;
     await live.resume();
@@ -941,15 +971,22 @@ async function stopRecording() {
     if (!result) { return; }
     debugGaps(finished);
     closeMicrophone();
+    // A paused take's copies were made of less audio: they go once the player has left them.
+    cancelRendering();
+    const previous = take;
     take?.release();
     live = null;
 
-    take = new Take(result.file, { rate: finished.rate, channels: finished.channels, frames: result.recordedFrames });
+    take = new Take(result.file, {
+        rate: finished.rate, channels: finished.channels, frames: result.recordedFrames, levels: result.levels,
+    });
+    debugLevels(take);
     session.source = take;
     session.peaks = finished.store.toPeaks();
     session.frames = result.frames;
     session.audioSeconds = take.duration;
     elements.audio.src = take.playbackUrl();
+    await previous?.dropDerived();
     setMediaTitle(defaultTakeName(session.startedAt));
     elements.player.classList.remove('d-none');
     elements.inputFormat.textContent = describeFormat(take.rate, take.channels);
@@ -960,6 +997,7 @@ async function stopRecording() {
     showRecording(session);
     setProgress(1, 'done');
     setMessage('Recording');
+    applyLoudness();
 }
 
 /** End a live session: the analysis of the tail, then the charts stay. */
@@ -1023,25 +1061,166 @@ elements.inputDevice.addEventListener('change', () => {
     });
 });
 
-// --- FLAC download --------------------------------------------------------------------------
+// --- loudness ---------------------------------------------------------------------------------
+// Two switches: 'loudness' raises the take so that its loudest peak is at -2 dBFS; 'claps' raises the
+// singing further and turns the claps above it down (and needs 'loudness', so it turns it on). The
+// raw take is never changed: a 16-bit copy is made for each setting when it is first played, and
+// the player is moved to it where it was. The choice is remembered for the next visit.
 
-/** Convert the take's WAV file to FLAC (in a worker, in blocks). Returns the FLAC File. */
-function encodeFlac() {
-    return new Promise((resolve, reject) => {
-        const encoder = new Worker('./worker/flac-worker.js');
-        encoder.onmessage = async (event) => {
+const LOUDNESS_KEY = 'choirPitchMonitor.loudness';
+
+/** The mode the switches select: 'raw', 'loudness' or 'claps'. */
+function loudnessMode() {
+    if (elements.claps.checked) { return 'claps'; }
+    return elements.loudness.checked ? 'loudness' : 'raw';
+}
+
+function restoreLoudness() {
+    let mode = 'raw';
+    try { mode = localStorage.getItem(LOUDNESS_KEY) ?? 'raw'; } catch { /* no storage */ }
+    elements.claps.checked = mode === 'claps';
+    elements.loudness.checked = mode === 'claps' || mode === 'loudness';
+}
+
+function saveLoudness() {
+    try { localStorage.setItem(LOUDNESS_KEY, loudnessMode()); } catch { /* no storage */ }
+}
+
+/** The gain applied, beside the switch; nothing while the raw take plays. */
+function showGain(mode) {
+    if (!take || mode === 'raw') { elements.gainValue.textContent = ''; return; }
+    const db = 20 * Math.log10(take.gain(mode));
+    elements.gainValue.textContent = `${db >= 0 ? '+' : '\u2212'}${Math.abs(db).toFixed(1)} dB`;
+}
+
+/** Stop making a copy, if one is being made. */
+function cancelRendering() {
+    if (!rendering) { return; }
+    rendering.cancel();
+    rendering = null;
+}
+
+/** Is there room in the origin's storage for this many more bytes? Yes when it cannot be told. */
+async function hasRoomFor(bytes) {
+    try {
+        const { quota, usage } = await navigator.storage.estimate();
+        return !quota || quota - (usage ?? 0) > 1.2 * bytes;
+    } catch {
+        return true;
+    }
+}
+
+/**
+ * Run the take processing worker (ENCODE a FLAC, RENDER a copy to play) for a mode, with its
+ * progress on the progress bar. Resolves with the new File; rejects with 'cancelled' when cancelled.
+ * @returns {{done:Promise<File>, cancel:()=>void}}
+ */
+function processTake(current, type, mode, out, label) {
+    const job = new Worker('./worker/flac-worker.js');
+    let settle;
+    const done = new Promise((resolve, reject) => {
+        settle = { resolve, reject };
+        job.onmessage = async (event) => {
             const data = event.data;
             if (data.type === 'PROGRESS') {
-                setProgress(data.fraction, `FLAC ${Math.round(100 * data.fraction)}%`);
+                setProgress(data.fraction, `${label} ${Math.round(100 * data.fraction)}%`);
                 return;
             }
-            encoder.terminate();
-            if (data.type === 'DONE') { resolve(await openTakeFile(TAKE_FLAC)); }
-            else { reject(new Error(data.message || 'FLAC encoding failed')); }
+            job.terminate();
+            if (data.type === 'DONE') { resolve(await openTakeFile(out)); }
+            else { reject(new Error(data.type === 'CANCELLED' ? 'cancelled' : data.message || `${label} failed`)); }
         };
-        encoder.onerror = (event) => { encoder.terminate(); reject(new Error(event.message || 'FLAC encoding failed')); };
-        encoder.postMessage({ type: 'ENCODE', wav: TAKE_WAV, flac: TAKE_FLAC });
+        job.onerror = (event) => { job.terminate(); reject(new Error(event.message || `${label} failed`)); };
     });
+    job.postMessage({ type, wav: TAKE_WAV, out, gain: current.gain(mode), limit: mode === 'claps' });
+    return {
+        done,
+        cancel: () => { job.terminate(); settle.reject(new Error('cancelled')); },
+    };
+}
+
+/** The progress line once a copy is made or given up: what the take is doing. */
+function restoreProgressLabel(text) {
+    if (state === 'paused') { setLiveLabel(); } else { setProgress(text === 'done' ? 1 : 0, text); }
+}
+
+/** Play another file of the take from where the player is, playing on if it was. */
+function switchPlaybackFile(file) {
+    const audio = elements.audio;
+    // Before the metadata of the last file is in, its own listeners still place the playhead.
+    const placed = audio.readyState >= HTMLMediaElement.HAVE_METADATA;
+    const position = audio.currentTime;
+    const playing = !audio.paused;
+    audio.src = take.playbackUrl(file);
+    if (!placed) { return; }
+    audio.addEventListener('loadedmetadata', () => {
+        audio.currentTime = Math.min(position, audio.duration || position);
+        if (playing) {
+            audio.play().catch((error) => {
+                if (error.name !== 'AbortError') { console.warn('playback failed:', error); }
+            });
+        }
+        showPlayhead();
+    }, { once: true });
+}
+
+/** Play the take at the loudness the switches select, making its copy first if need be. */
+async function applyLoudness() {
+    const current = take;
+    if (!current) { showGain('raw'); return; }
+    const mode = loudnessMode();
+    const wasRendering = rendering !== null;
+    cancelRendering();
+    let file = mode === 'raw' ? current.file : current.copies.get(mode);
+    // A copy given up for one that exists (or the raw take) leaves its progress behind.
+    if (file && wasRendering) { restoreProgressLabel('done'); }
+    if (!file) {
+        if (!(await hasRoomFor(current.copyBytes))) {
+            alertUser('There is not enough storage space to play the recording louder.', 'warning');
+            return;
+        }
+        if (take !== current || loudnessMode() !== mode) { return; }
+        const label = mode === 'claps' ? 'claps' : 'loudness';
+        const job = processTake(current, 'RENDER', mode, playbackFileName(mode), label);
+        rendering = job;
+        try {
+            file = await job.done;
+        } catch (error) {
+            if (rendering === job) { rendering = null; }
+            if (error.message === 'cancelled') { return; }
+            restoreProgressLabel('failed');
+            alertUser(`Could not make the louder recording: ${error.message}`);
+            return;
+        }
+        if (rendering === job) { rendering = null; }
+        if (take !== current || !file) { return; }
+        current.copies.set(mode, file);
+        restoreProgressLabel('done');
+    }
+    // The switches may have moved on while the copy was made: that change has its own turn.
+    if (take !== current || loudnessMode() !== mode) { return; }
+    if (current.playing !== file) { switchPlaybackFile(file); }
+    showGain(mode);
+    await current.dropCopies(mode);
+}
+
+elements.loudness.addEventListener('change', () => {
+    if (!elements.loudness.checked) { elements.claps.checked = false; }
+    saveLoudness();
+    applyLoudness();
+});
+elements.claps.addEventListener('change', () => {
+    if (elements.claps.checked) { elements.loudness.checked = true; }
+    saveLoudness();
+    applyLoudness();
+});
+restoreLoudness();
+
+// --- FLAC download --------------------------------------------------------------------------
+
+/** Convert the take's WAV file to a FLAC of a mode (in a worker, in blocks). Returns the FLAC File. */
+function encodeFlac(current, mode) {
+    return processTake(current, 'ENCODE', mode, flacFileName(mode), 'FLAC').done;
 }
 
 // The title the system shows is the name given to the take, as it is when play is pressed. The
@@ -1101,11 +1280,13 @@ elements.download.addEventListener('click', async () => {
     try {
         const handle = await askWhereToSave(name);
         if (handle === false) { return; }
-        take.flac ??= await encodeFlac();
+        const mode = loudnessMode();
+        const flac = take.flacs.get(mode) ?? await encodeFlac(take, mode);
+        take.flacs.set(mode, flac);
         if (handle) {
             const writable = await handle.createWritable();
             try {
-                await writable.write(take.flac);
+                await writable.write(flac);
                 await writable.close();
             } catch (error) {
                 await writable.abort().catch(() => {});
@@ -1114,7 +1295,7 @@ elements.download.addEventListener('click', async () => {
             // The name may have been changed in the dialog.
             elements.downloadName.value = cleanFileName(handle.name, name);
         } else {
-            downloadThroughLink(take.flac, name);
+            downloadThroughLink(flac, name);
         }
         take.downloaded = true;
         setProgress(1, 'done');

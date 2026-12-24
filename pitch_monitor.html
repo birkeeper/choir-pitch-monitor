@@ -60,7 +60,7 @@
             <span id="currentTime" class="flex-grow-0 flex-shrink-0 ms-2">--:--</span>/<span id="totalTime" class="flex-grow-0 flex-shrink-0 me-2">--:--</span>
             <audio id="audioElement" class="d-none"></audio>
         </div>
-        <div class="d-flex flex-row align-items-center mb-2 lex-shrink-1 flex-grow-0 mx-2">
+        <div class="d-flex flex-row flex-wrap align-items-center mb-2 flex-shrink-1 flex-grow-0 mx-2">
             <div class="d-flex flex-row align-items-center flex-shrink-1 flex-grow-0" title="Playback speed">
                 <input type="range" id="speed" class="form-range flex-grow-0 flex-shrink-1" aria-label="Playback speed">
                 <span id="speedValue" class="flex-grow-0 flex-shrink-0 mx-2"></span>
@@ -68,6 +68,18 @@
             <label id="outputDeviceSetting" class="setting ms-2 flex-grow-0 flex-shrink-1 d-none" style="min-width: 0" title="Where the recording plays">output
                 <select id="outputDevice" class="device-select"><option value="">Default</option></select>
             </label>
+            <!-- The loudness of a take as it is played and downloaded: shown while there is a take. -->
+            <div id="loudnessSetting" class="d-flex flex-row align-items-center flex-grow-0 flex-shrink-0 ms-3 d-none">
+                <div class="form-check form-switch mb-0" title="Raise the recording so that its loudest peak is at -2 dBFS">
+                    <input class="form-check-input" type="checkbox" role="switch" id="loudness">
+                    <label class="form-check-label" for="loudness">loudness</label>
+                </div>
+                <span id="gainValue" class="ms-2 text-nowrap readout-gain" title="The gain applied to the recording"></span>
+                <div class="form-check form-switch mb-0 ms-3" title="Turn claps down, so that the singing can be raised further">
+                    <input class="form-check-input" type="checkbox" role="switch" id="claps">
+                    <label class="form-check-label" for="claps">claps</label>
+                </div>
+            </div>
         </div>
         <div class="d-flex flex-row align-items-center mb-2 mx-2">
             <button id="record" class="button-label flex-grow-0 flex-shrink-0" title="Record" aria-label="Record"></button>

@@ -60,6 +60,7 @@ const PRECACHE = [
     "./worker/capture-worker.js",
     "./worker/capture-assembler.js",
     "./worker/flac-worker.js",
+    "./worker/take-gain.js",
     "./libraries/libflac/libflac.min.wasm.js",
     "./libraries/libflac/libflac.min.wasm.wasm",
     "./libraries/tfjs/tfjs.js",
