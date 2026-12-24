@@ -18,7 +18,7 @@
 (function () {
     const TARGET_DB = -2;
     const CEILING = 10 ** (TARGET_DB / 20);
-    const GR_MAX_DB = 10;                 // the most the limiter may turn anything down
+    const GR_MAX_DB = 20;                 // the most the limiter may turn anything down
     const GAIN_MAX_DB = 30;               // a take of near silence is not raised into amplified noise
 
     const LEVEL_BLOCK_SECONDS = 0.01;
