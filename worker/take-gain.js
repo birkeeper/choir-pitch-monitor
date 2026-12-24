@@ -6,10 +6,11 @@
 //   claps      the gain puts the loudest singing at -2 dBFS instead, and a look-ahead limiter keeps
 //              the claps above it at -2 dBFS (by at most GR_MAX_DB)
 //
-// Claps are recognised by their sound, not their level: a 10 ms block with more than 10% of its energy
-// above 3 kHz is clap (sung peaks have 0-2%, claps 16-58%), and so are the 2 blocks on either side.
-// The voice level is the 3rd-highest peak of the other blocks, so one or two low bangs (a bumped
-// stand) do not set it.
+// Claps are recognised by standing out from what is around them, not by their sound: a 10 ms block
+// whose peak is more than 8 dB above the median block peak of the second before and after it is a
+// bang (a clap, a stamp, a bumped stand) and does not count as singing. Sound does not tell them
+// apart: a hollow clap can have 1% of its energy above 3 kHz, like singing. The voice level is the
+// 3rd-highest peak of the other blocks.
 //
 // A plain script without import or export: the FLAC worker (a classic worker) loads it with
 // importScripts, and the recorder worker and the page import it for its side effect. All find it as
@@ -22,10 +23,9 @@
     const GAIN_MAX_DB = 30;               // a take of near silence is not raised into amplified noise
 
     const LEVEL_BLOCK_SECONDS = 0.01;
-    const HF_EDGE_HZ = 3000;
-    const HF_SHARE = 0.10;
-    const CLAP_SPREAD = 2;                // blocks either side of a clap block that are clap too
-    const VOICE_RANK = 2;                 // the 3rd-highest non-clap block: 20 ms in all
+    const BANG_DB = 8;                    // a block this far above the median around it is a bang
+    const BANG_WINDOW_BLOCKS = 100;       // the median is over this many blocks either side: 1 s
+    const VOICE_RANK = 2;                 // the 3rd-highest block that is no bang: 20 ms in all
 
     const LIMITER_BLOCK_SECONDS = 0.0005; // the gain curve is worked out on 0.5 ms blocks
     const LOOKAHEAD_BLOCKS = 5;           // a 5 ms ramp before each peak
@@ -33,19 +33,9 @@
     const SLOW_ATTACK_MS = 150;           // the slow stage builds up only when the reduction lasts
     const SLOW_RELEASE_MS = 400;
 
-    const toDb = (linear) => 20 * Math.log10(linear);
+    const BANG_RATIO = 10 ** (BANG_DB / 20);
 
-    /** Second-order Butterworth high-pass (bilinear, as scipy's butter(2, edge, 'highpass')). */
-    function highPass(rate, edge) {
-        const w = (2 * Math.PI * edge) / rate;
-        const cos = Math.cos(w);
-        const alpha = Math.sin(w) / (2 * Math.SQRT1_2);
-        const a0 = 1 + alpha;
-        return {
-            b0: (1 + cos) / 2 / a0, b1: -(1 + cos) / a0, b2: (1 + cos) / 2 / a0,
-            a1: (-2 * cos) / a0, a2: (1 - alpha) / a0,
-        };
-    }
+    const toDb = (linear) => 20 * Math.log10(linear);
 
     /** Insert into a descending list kept at most `size` long. */
     function insertTop(list, value, size) {
@@ -64,24 +54,18 @@
     class TakeLevels {
         #channels;
         #blockFrames;
-        #filter;
-        #x1 = 0; #x2 = 0; #y1 = 0; #y2 = 0;
         #peak = 0;
         #blockPeak = 0;
-        #blockEnergy = 0;
-        #blockHigh = 0;
         #blockCount = 0;
-        // The last blocks, {peak, high}, oldest first. Those from index CLAP_SPREAD on are not yet
-        // decided: whether they are clap depends on the blocks after them. It starts with stand-ins
-        // (peak -1) so that the first blocks are decided like the others.
-        #recent = Array.from({ length: CLAP_SPREAD }, () => ({ peak: -1, high: false }));
-        #top = [];                        // highest non-clap block peaks, descending
+        // The peaks of the last blocks, oldest first, and the first of them not yet decided: whether
+        // a block is a bang depends on the second after it as well.
+        #recent = [];
+        #undecided = 0;
+        #top = [];                        // highest block peaks that are no bangs, descending
 
         constructor(rate, channels) {
             this.#channels = channels;
             this.#blockFrames = Math.max(1, Math.round(rate * LEVEL_BLOCK_SECONDS));
-            // A rate too low to have a 3 kHz band finds no claps.
-            this.#filter = HF_EDGE_HZ < 0.45 * rate ? highPass(rate, HF_EDGE_HZ) : null;
         }
 
         /**
@@ -90,56 +74,38 @@
          */
         add(samples, scale = 1) {
             const channels = this.#channels;
-            const f = this.#filter;
             for (let i = 0; i + channels <= samples.length; i += channels) {
-                let sum = 0;
                 for (let c = 0; c < channels; c++) {
                     const value = samples[i + c] * scale;
                     const size = value < 0 ? -value : value;
                     if (size > this.#blockPeak) { this.#blockPeak = size; }
-                    sum += value;
-                }
-                this.#blockEnergy += sum * sum;
-                if (f) {
-                    let y = f.b0 * sum + f.b1 * this.#x1 + f.b2 * this.#x2 - f.a1 * this.#y1 - f.a2 * this.#y2;
-                    if (y > -1e-30 && y < 1e-30) { y = 0; }    // no subnormals in silence
-                    this.#x2 = this.#x1; this.#x1 = sum;
-                    this.#y2 = this.#y1; this.#y1 = y;
-                    this.#blockHigh += y * y;
                 }
                 if (++this.#blockCount === this.#blockFrames) { this.#endBlock(); }
             }
         }
 
-        #currentBlock() {
-            return {
-                peak: this.#blockPeak,
-                high: this.#blockEnergy > 0 && this.#blockHigh / this.#blockEnergy > HF_SHARE,
-            };
-        }
-
         #endBlock() {
-            const block = this.#currentBlock();
-            if (block.peak > this.#peak) { this.#peak = block.peak; }
+            if (this.#blockPeak > this.#peak) { this.#peak = this.#blockPeak; }
+            this.#recent.push(this.#blockPeak);
             this.#blockPeak = 0;
-            this.#blockEnergy = 0;
-            this.#blockHigh = 0;
             this.#blockCount = 0;
-            this.#recent.push(block);
-            if (this.#recent.length === 2 * CLAP_SPREAD + 1) {
-                TakeLevels.#decide(this.#recent, CLAP_SPREAD, this.#top);
-                this.#recent.shift();
+            if (this.#recent.length > 2 * BANG_WINDOW_BLOCKS + 1) { this.#recent.shift(); this.#undecided--; }
+            if (this.#recent.length > this.#undecided + BANG_WINDOW_BLOCKS) {
+                TakeLevels.#decide(this.#recent, this.#undecided, this.#top);
+                this.#undecided++;
             }
         }
 
-        /** Count block `at` of `blocks` towards the voice level unless it is clap. */
-        static #decide(blocks, at, top) {
-            const block = blocks[at];
-            if (block.peak < 0) { return; }
-            for (let j = Math.max(0, at - CLAP_SPREAD); j <= Math.min(blocks.length - 1, at + CLAP_SPREAD); j++) {
-                if (blocks[j].high) { return; }
-            }
-            insertTop(top, block.peak, VOICE_RANK + 1);
+        /** Count block `at` of `peaks` towards the voice level unless it is a bang. */
+        static #decide(peaks, at, top) {
+            const peak = peaks[at];
+            // Too low to matter: no need for the median.
+            if (top.length > VOICE_RANK && peak <= top[VOICE_RANK]) { return; }
+            // At the start and end of the take the window is as long as there are blocks.
+            const around = Float64Array.from(
+                peaks.slice(Math.max(0, at - BANG_WINDOW_BLOCKS), at + BANG_WINDOW_BLOCKS + 1)).sort();
+            if (peak > around[around.length >> 1] * BANG_RATIO) { return; }
+            insertTop(top, peak, VOICE_RANK + 1);
         }
 
         /**
@@ -147,10 +113,10 @@
          * is none). The blocks still waiting for the ones after them are decided as if nothing followed.
          */
         levels() {
-            const blocks = this.#recent.slice();
-            if (this.#blockCount > 0) { blocks.push(this.#currentBlock()); }
+            const peaks = this.#recent.slice();
+            if (this.#blockCount > 0) { peaks.push(this.#blockPeak); }
             const top = this.#top.slice();
-            for (let at = CLAP_SPREAD; at < blocks.length; at++) { TakeLevels.#decide(blocks, at, top); }
+            for (let at = this.#undecided; at < peaks.length; at++) { TakeLevels.#decide(peaks, at, top); }
             return {
                 peak: Math.max(this.#peak, this.#blockPeak),
                 voice: top.length ? top[Math.min(VOICE_RANK, top.length - 1)] : 0,

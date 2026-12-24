@@ -61,7 +61,9 @@ function measure(signal, channels = 1, piece = 480) {
     const levels = measure(signal).levels();
     const voicePeak = Math.max(...singing(1, 0.1).map(Math.abs));
     check('rhythmic claps: the peak is a clap', db(levels.peak) > db(voicePeak) + 10, `${db(levels.peak).toFixed(1)} dBFS`);
-    check('rhythmic claps: the voice level leaves them out', near(db(levels.voice), db(voicePeak), 0.5),
+    // The decay of a clap counts once it is less than 8 dB above the singing, so that is the bound.
+    check('rhythmic claps: the voice level is within 8 dB of the singing',
+        db(levels.voice) >= db(voicePeak) - 0.5 && db(levels.voice) <= db(voicePeak) + 8.1,
         `voice ${db(levels.voice).toFixed(2)}, singing ${db(voicePeak).toFixed(2)} dBFS`);
     const plain = chooseGain(levels, false);
     const claps = chooseGain(levels, true);
@@ -69,6 +71,39 @@ function measure(signal, channels = 1, piece = 480) {
     check('rhythmic claps: clap gain raises the singing more, within GR_max',
         claps > plain && db(claps * levels.peak) - -2 <= GR_MAX_DB + 1e-6,
         `${db(plain).toFixed(1)} vs ${db(claps).toFixed(1)} dB`);
+}
+
+/** A bang with nothing above 3 kHz: a decaying tone, as a hollow clap (770 Hz) or a thump (60 Hz). */
+function addBang(signal, at, level, frequency, decay) {
+    const start = Math.round(at * RATE);
+    for (let i = 0; i < Math.round(4 * decay * RATE) && start + i < signal.length; i++) {
+        signal[start + i] += level * Math.sin(2 * Math.PI * frequency * i / RATE) * Math.exp(-i / (decay * RATE));
+    }
+}
+
+{
+    // take_261224_17-53-57: these counted as singing when claps were told by their energy above 3 kHz.
+    const voicePeak = Math.max(...singing(1, 0.1).map(Math.abs));
+    for (const [name, frequency, decay] of [['hollow clap', 770, 0.01], ['low thump', 60, 0.08]]) {
+        const signal = singing(6, 0.1);
+        addBang(signal, 1.5, 0.7, frequency, decay);
+        addBang(signal, 4, 0.7, frequency, decay);
+        const levels = measure(signal).levels();
+        // What is left of a bang less than 8 dB above the singing does count.
+        check(`${name}: left out of the voice level`, db(levels.peak) > db(voicePeak) + 14
+            && db(levels.voice) >= db(voicePeak) - 0.5 && db(levels.voice) <= db(voicePeak) + 8.1,
+            `peak ${db(levels.peak).toFixed(1)}, voice ${db(levels.voice).toFixed(1)}, singing ${db(voicePeak).toFixed(1)} dBFS`);
+    }
+}
+
+{
+    // A loud passage is singing, not a bang: also at its very start, and at the end of the take.
+    const signal = new Float32Array(8 * RATE);
+    signal.set(singing(4, 0.05), 0);
+    signal.set(singing(4, 0.5), 4 * RATE);
+    const levels = measure(signal).levels();
+    check('a loud passage counts as singing', near(db(levels.voice), db(levels.peak), 0.2),
+        `peak ${db(levels.peak).toFixed(2)}, voice ${db(levels.voice).toFixed(2)} dBFS`);
 }
 
 {

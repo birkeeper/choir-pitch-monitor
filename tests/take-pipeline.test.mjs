@@ -185,7 +185,7 @@ check('finished: frames reported', finished.frames === total, `${finished.frames
 check('finished: header sizes', header.dataSize === total * 6 && file.size === 44 + total * 6);
 check('finished: the clap is the peak, and left out of the voice level',
     Math.abs(finished.levels.peak - peakOf(all)) < 1e-9 && finished.levels.peak > 0.5
-    && Math.abs(20 * Math.log10(finished.levels.voice / paused.levels.voice)) < 0.3,
+    && Math.abs(20 * Math.log10(finished.levels.voice / paused.levels.voice)) < 1,   // the clap's decay counts a little
     `${(20 * Math.log10(finished.levels.peak)).toFixed(2)} / ${(20 * Math.log10(finished.levels.voice)).toFixed(2)} dBFS`);
 
 const bytes24 = new Uint8Array(await file.slice(44).arrayBuffer());

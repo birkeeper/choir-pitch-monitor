@@ -1,23 +1,22 @@
 # The full algorithm with the preferred settings:
-#   levels:  10 ms block peaks; a block is clap when more than 10 % of its energy (channel sum) lies
-#            above 3 kHz (2nd-order high-pass), in the block or the 2 blocks either side;
-#            P_voice = level the non-clap blocks exceed for 20 ms in total (3rd-highest block peak)
-#   gain:    G = -2 - max(P_voice, P_max - GR_max), GR_max = 10 dB, gain capped at +30 dB
+#   levels:  10 ms block peaks; a block is a bang (clap, stamp, thump) when its peak is more than 8 dB
+#            above the median block peak of the 1 s before and after it;
+#            P_voice = level the other blocks exceed for 20 ms in total (3rd-highest block peak)
+#   gain:    G = -2 - max(P_voice, P_max - GR_max), GR_max = 20 dB, gain capped at +30 dB
 #   limiter: ceiling -2 dBFS, 5 ms look-ahead ramp, two-stage release (fast 50 ms; slow stage
 #            attack 150 ms / release 400 ms that builds up only when reduction lasts)
 #   output:  TPDF dither, 16-bit FLAC (as the export)
 import sys
 import numpy as np
 import soundfile as sf
-from scipy.ndimage import minimum_filter1d, maximum_filter1d, uniform_filter1d
-from scipy.signal import butter, sosfilt
+from scipy.ndimage import minimum_filter1d, uniform_filter1d
 
 src, out = sys.argv[1], sys.argv[2]
 norm_out = sys.argv[3] if len(sys.argv) > 3 else None
 x, rate = sf.read(src, dtype='float64', always_2d=True)
 db = lambda v: 20 * np.log10(np.maximum(v, 1e-12))
-TARGET, GR_MAX, G_CAP = -2.0, 10.0, 30.0
-HF_EDGE, HF_SHARE, CLAP_SPREAD, BUDGET_BLOCKS = 3000, 0.10, 2, 2   # budget: 3rd-highest = index 2
+TARGET, GR_MAX, G_CAP = -2.0, 20.0, 30.0
+BANG_DB, BANG_WINDOW, BUDGET_BLOCKS = 8.0, 100, 2       # window in blocks each side; budget: 3rd-highest = index 2
 CEIL = 10 ** (TARGET / 20)
 print(f'{src}: {rate} Hz, {x.shape[1]} ch, {len(x)/rate:.1f} s, {sf.info(src).subtype}')
 
@@ -27,20 +26,19 @@ n = int(rate * 0.010)
 m = len(peak) // n
 blocks = db(peak[: m * n].reshape(m, n).max(axis=1))
 p_max = db(peak.max())
-mono = x.sum(axis=1)
-hp = sosfilt(butter(2, HF_EDGE, 'highpass', fs=rate, output='sos'), mono)
-share = (hp[: m * n].reshape(m, n) ** 2).sum(axis=1) / np.maximum((mono[: m * n].reshape(m, n) ** 2).sum(axis=1), 1e-20)
-clap = maximum_filter1d((share > HF_SHARE).astype(np.uint8), 2 * CLAP_SPREAD + 1) > 0
+# The window is cut off at the ends of the take; the upper of the two middle values when even.
+around = [np.sort(blocks[max(0, i - BANG_WINDOW): i + BANG_WINDOW + 1]) for i in range(m)]
+clap = blocks > np.array([w[len(w) // 2] for w in around]) + BANG_DB
 voice = np.sort(blocks[~clap])[::-1]
 p_voice = voice[min(BUDGET_BLOCKS, len(voice) - 1)]
 g = min(G_CAP, TARGET - max(p_voice, p_max - GR_MAX))
 g_peak = TARGET - p_max
 print(f'P_max   {p_max:6.1f} dBFS  (at {np.argmax(peak)/rate:.2f} s)')
-print(f'P_voice {p_voice:6.1f} dBFS  (3rd-highest of {len(voice)} non-clap blocks; {clap.sum()} blocks marked clap, '
+print(f'P_voice {p_voice:6.1f} dBFS  (3rd-highest of {len(voice)} other blocks; {clap.sum()} bang blocks, '
       f'{np.sum(clap & (blocks > p_voice))} of them above P_voice)')
 above = np.where(clap & (blocks > p_voice))[0]
 if len(above):
-    print('clap blocks above P_voice at', ', '.join(f'{i*0.01:.2f} s ({blocks[i]:.1f})' for i in above))
+    print('bang blocks above P_voice at', ', '.join(f'{i*0.01:.2f} s ({blocks[i]:.1f})' for i in above))
 print(f'P_max - P_voice {p_max - p_voice:5.1f} dB')
 print(f'G_peak (plain normalisation) {g_peak:+.1f} dB, G {g:+.1f} dB, expected max GR {g - g_peak:.1f} dB')
 print('time above level:', ', '.join(f'>{l}: {np.sum(blocks > l)*0.01:.2f} s'

@@ -23,7 +23,8 @@ peaks above them are turned down (see §3).
 | 6 | Only **recorded takes** get the switch; opened files play as they are. |
 | 7 | The analysis is unchanged: a take's charts come from the peaks collected live, never from the file, so "review = what live showed" still holds. |
 | 8 | An optional **limiter switch** (only active when normalisation is on): the gain is set from the voice level instead of the highest peak, and a look-ahead limiter keeps the peaks at −2 dBFS. A peak limiter, not a transient shaper. |
-| 9 | The voice level **leaves out claps by their sound**: 10 ms blocks with much energy above 3 kHz are clap, and P_voice is taken from the other blocks. The recorder works out P_max and P_voice while recording, so they are ready at stop. |
+| 9 | The voice level **leaves out bangs (claps, stamps, thumps) by how far they stand out**: a 10 ms block that peaks more than 8 dB above the median block of the second before and after it is a bang, and P_voice is taken from the other blocks. The recorder works out P_max and P_voice while recording, so they are ready at stop. *(Changed 2026-12-24; it was the energy above 3 kHz.)* |
+| 10 | **GR_max = 20 dB** (was 10 dB). |
 
 ### Alternatives rejected
 
@@ -37,7 +38,8 @@ peaks above them are turned down (see §3).
 | Voice level from a percentile of all blocks | Silences between songs pull it down, and rhythmic clapping can fill more than the top percent of blocks. |
 | Voice level from a time budget alone (level exceeded for T in total) | No single T fits: leaving out the claps needs T longer than their total time (0.05–0.1 s for ~15 claps, seconds for a song of clapping), while leaving loud singing alone needs T ≈ 20 ms. T = 1 s compressed the singing of a take without claps by up to 3.9 dB. |
 | Voice level from the level held for some time | Sung peaks are as short as claps at 10 ms resolution: in a take without claps the highest peak was not held for even 20 ms. |
-| A histogram of block peaks in the recorder | Not needed once P_voice comes from non-clap blocks: a few numbers suffice. |
+| Claps told by their sound (more than 10 % of the energy above 3 kHz, ±2 blocks) | The first version. It failed on the raw take `take_261224_17-53-57`: the loudest clap had about 1 % above 3 kHz and a low thump (59 Hz) 0 %, so both counted as singing. P_voice came out at −7.8 dBFS with the singing peaking around −22 dBFS, and the claps were turned down by 4.4 dB only. |
+| A histogram of block peaks in the recorder | Not needed: the peaks of the last 2 s and the three highest so far suffice. |
 
 ---
 
@@ -135,49 +137,43 @@ All levels are relative to the take itself, so the recording level does not need
 ```
 For every 10 ms block (rate / 100 frames, all channels):
   peak  = highest |sample|                                   → dBFS
-  share = energy above 3 kHz / total energy                  (2nd-order high-pass, on the channel sum)
-  clap  = share > 0.10, in this block or in the 2 blocks on either side
+  around = median peak of the blocks from 1 s before to 1 s after it (201 blocks; fewer at the ends)
+  bang  = peak more than 8 dB above around
 
 P_max   = highest sample peak of the take
-P_voice = the level the non-clap blocks exceed for 20 ms in total (the 3rd-highest non-clap block peak)
-G       = −2 dB − max(P_voice, P_max − GR_max)        GR_max = 10 dB, G capped at +30 dB
+P_voice = the level the other blocks exceed for 20 ms in total (the 3rd-highest block peak that is no bang)
+G       = −2 dB − max(P_voice, P_max − GR_max)        GR_max = 20 dB, G capped at +30 dB
 ```
 
 Why each part:
 
-- **High-frequency share, not level.** Sung peaks have 0–2 % of their energy above 3 kHz, claps
-  16–58 % (measured, see below). It recognises a clap by its sound, so it works for any number of
-  claps; a level-only rule cannot tell a clap from a loud sung note.
-- **Threshold 10 %.** 5 % and 10 % gave the same result; 20 % missed a clap.
-- **±2 blocks.** The decay of a clap, and a block where its attack falls on the boundary, can have
-  a lower share but are still clap.
-- **A 20 ms budget instead of the single highest block.** Low bangs (a bumped microphone stand, a
-  stamp) have little energy above 3 kHz and so count as voice; the 3rd-highest block ignores one or
-  two of them, at the cost of at most a few tenths of a dB of limiting on the loudest singing.
-- Blocks marked clap that stay below P_voice (quiet blocks, sibilants) change nothing.
-- Nothing depends on the sample rate: the edge is 3 kHz and the blocks 10 ms at any rate. Downsampling
-  (the test files were 48 → 32 kHz) only removes energy above 16 kHz, so it lowers a clap's share a
-  little at most.
+- **Standing out, not sound.** A clap or thump is far louder than the second around it, whatever its
+  spectrum; a hollow clap or a bumped stand has as little energy above 3 kHz as singing.
+- **Median over ±1 s.** Bangs fill much less than half of that window, so they do not move the median,
+  while a loud passage of more than about a second does and so counts as singing.
+- **Threshold 8 dB.** Chosen over 10 dB: P_voice of `take_261224_17-53-57` comes closer to its
+  singing, with the same result for `sing_opname` and `kerstmis_stukjes` (see below).
+- **The 3rd-highest block** instead of the highest: one or two blocks that slip through do not set the
+  level.
 
-What the rule does with other sounds (typical values, not measured):
+Limits of the rule:
 
-- Unaccompanied choir, or with piano, guitar or bass: well below 10 % above 3 kHz.
-- Loud brass, bright strings, distorted guitar, synthesizers: can exceed 10 % and be marked clap; they
-  are then limited rather than counted in P_voice (bounded by GR_max). Trained soloists have a
-  "singer's formant" at 2.5–3.5 kHz, close to the edge.
-- If that matters, add an **onset condition**: clap only when the energy above 3 kHz also rises by more
-  than ~15 dB against 50 ms before (sustained sounds do not do that), and/or move the edge to 4–5 kHz.
+- The decay of a bang counts again once it is less than 8 dB above the median, so P_voice can come out
+  up to about 8 dB above the singing (2.3 dB in `take_261224_17-53-57`). The gain is then lower than
+  it could be, never too high.
+- A short loud note (less than about a second, more than 8 dB above what surrounds it) is taken for a
+  bang and may be limited, by at most GR_max. The same goes for a short phrase between silences.
+- Clapping so dense that it fills half the blocks of a window counts as singing.
 
 - The **limiter ceiling is fixed at −2 dBFS**; only G depends on the take.
 - **GR_max** is a setting: the most the limiter may turn anything down. The actual largest reduction
   is `G − G_peak`, where `G_peak = −2 − P_max` is plain peak normalisation; it reaches GR_max only when
   the peaks stand out above the voices by more than GR_max.
 - Without claps P_max is close to P_voice, so the result is close to plain normalisation.
-- Clapping so dense that clap-marked blocks no longer cover it is bounded by GR_max.
 - A take of near silence only gets the +30 dB cap, so it is not raised into amplified noise.
 
 Example (raw take): P_max = −8 dBFS (a clap), P_voice = −20 dBFS. G_peak = +6 dB;
-G = −2 − max(−20, −18) = +16 dB; the clap is reduced by 10 dB, the voices land near −4 dBFS.
+G = −2 − max(−20, −28) = +18 dB; the clap is reduced by 12 dB, the voices land near −2 dBFS.
 
 ### Limiter timing
 
@@ -194,36 +190,40 @@ takes recorded with the app.
 
 ### Implementation
 
-- The recorder worker measures the levels while recording: per sample the high-pass filter (about
-  5 multiplications and 4 additions) and two energy sums; per block the peak, the share, a delay of
-  2 blocks to look around each block, and the three highest non-clap peaks so far. About 0.5 million
-  operations per second of audio at 48 kHz, under 0.1 % of a core, in a worker that is otherwise idle;
-  nothing is added to stopping.
+- The recorder worker measures the levels while recording: per sample only the peak; per block a sort
+  of the last 201 block peaks for the median (skipped when the block is too low to change P_voice) and
+  the three highest peaks so far. A block is decided 1 s later, when the blocks after it are known; at
+  a pause or stop the last second is decided with the blocks there are. Nothing noticeable is added to
+  stopping.
 - One shared module (e.g. `worker/take-gain.js`) with the gain choice from P_max and P_voice, the limiter,
   dither and 16-bit conversion, used by the recorder worker (playback copy) and the FLAC worker
   (export), so both give the same result.
 - The limiter runs streaming over the blocks of the raw file, with the look-ahead as a delay of a few
   ms; no second pass is needed, as the levels are known from the recording.
 
-### Measurements so far (prototype: `scripts/take_gain_prototype.py`, 2026-12-24; needs numpy, scipy, soundfile)
+### Measurements so far (2026-12-24)
 
-Both files had been compressed, peak-normalised to −2.0 dBFS and downsampled from 48 to 32 kHz before,
-so the claps stand out less than in a raw take: the gains are a lower bound.
+`sing_opname` and `kerstmis_stukjes` had been compressed, peak-normalised to −2.0 dBFS and downsampled
+to 32 kHz before, so bangs stand out less than in a raw take. `take_261224_17-53-57` is a raw take from
+the app (48 kHz stereo, exported as 16-bit FLAC). `worker/take-gain.js` and the prototype
+(`scripts/take_gain_prototype.py`; needs numpy, scipy, soundfile) agree on P_voice and G. GR_max = 20 dB.
 
-With the rule above:
+| File | P_max | Rule | P_voice | G | Max reduction | Reduction > 0.5 dB |
+|---|---|---|---|---|---|---|
+| `take_261224_17-53-57` (0:37, claps and a thump) | −3.3 dBFS (clap) | 3 kHz (old) | −7.8 dBFS | +5.8 dB | 4.4 dB | 0.8 s |
+| | | 10 dB | −17.2 dBFS | +15.2 dB | 13.9 dB | 5.4 s |
+| | | **8 dB** | −19.3 dBFS | +17.3 dB | 16.0 dB | 6.5 s |
+| `sing_opname` (4:47, rhythmic claps 209–275 s) | −2.0 dBFS (clap) | all three | −4.4 dBFS | +2.4 dB | 2.4 dB | 0.3 s |
+| `kerstmis_stukjes` (7:57) | −2.0 dBFS | all three | −2.7 dBFS | +0.7 dB | 0.7 dB | 0 s |
 
-| File | P_max | P_voice | G | Max reduction | Reduction > 0.5 dB |
-|---|---|---|---|---|---|
-| `sing_opname.flac` (4:47, rhythmic claps 209–275 s) | −2.0 dBFS (clap) | −4.4 dBFS | +2.4 dB | 2.4 dB | 0.3 s |
-| `kerstmis_stukjes2.flac` (4:19, no claps) | −2.0 dBFS (singing) | −2.2 dBFS | +0.2 dB | 0.1 dB | 0 s |
+- `take_261224_17-53-57`: the highest sung peaks are at about −21.6 dBFS (judged from the signal, not
+  by ear). The loudest clap goes from 18.3 dB above them to 2.3 dB; the noise rises with the gain.
+- `sing_opname`: the same 5 blocks as with the old rule lie above P_voice (213.7, 218.0, 222.3, 244.3,
+  270.7 s); the limiter acts only there.
+- Resampled to 48 kHz, `sing_opname` peaks at −1.5 dBFS and the reduction is 2.9 dB.
 
-- `sing_opname`: exactly 5 clap blocks lie above P_voice (213.7, 218.0, 222.3, 244.3, 270.7 s); the
-  limiter acts only there.
-- `kerstmis_stukjes2`: its loudest peaks are sung (187–194 s, no energy above 3 kHz); the result is
-  practically plain peak normalisation.
-
-Earlier rule, for comparison (time budget T = 1 s over all blocks): P_voice −5.9 dBFS and G +3.9 dB in
-both files, which compressed the singing of `kerstmis_stukjes2` by up to 3.9 dB. P_voice by budget:
+The first idea, a time budget (T = 1 s over all blocks), gave P_voice −5.9 dBFS and G +3.9 dB in both
+`sing_opname` and `kerstmis_stukjes2` (4:19, no claps), which compressed the singing of `kerstmis_stukjes2` by up to 3.9 dB. P_voice by budget:
 
 | T | 0.01 s | 0.02 s | 0.05 s | 0.1 s | 0.2 s | 0.5 s | 1 s |
 |---|---|---|---|---|---|---|---|
@@ -237,13 +237,13 @@ both files, which compressed the singing of `kerstmis_stukjes2` by up to 3.9 dB.
 | File | Change |
 |---|---|
 | `js/live-session.js` | 24-bit packing instead of `toInt16`. |
-| `worker/recorder-worker.js` | 24-bit header and frame arithmetic; level measurement while recording (high-pass, block peak and share, clap marking, P_max and P_voice); both in `PAUSE`/`FINISH` replies; `NORMALISE` request (with or without limiter) writing the 16-bit copy; the copy deleted on `RESUME`/`DISCARD`. |
+| `worker/recorder-worker.js` | 24-bit header and frame arithmetic; level measurement while recording (block peaks, bang marking, P_max and P_voice); both in `PAUSE`/`FINISH` replies; `NORMALISE` request (with or without limiter) writing the 16-bit copy; the copy deleted on `RESUME`/`DISCARD`. |
 | `worker/take-gain.js` (new) | Gain choice (P_max, P_voice, G), limiter, TPDF dither, 16-bit conversion; shared by both workers. |
 | `js/take-recorder.js` | `TakeRecorder.normalise()`; `Take` holds `peak`, `voice`, `gain`, raw and normalised File and URL, and a FLAC per switch state; `removeTakeFiles` deletes the copy too; name constant for the copy. |
 | `worker/flac-worker.js` | 24-bit input; gain, limiter, dither and rounding to 16 bits through `take-gain.js`. |
 | `pitch_monitor.js` | The two switches (HTML/CSS too); making the copy when needed; swapping `src` while keeping position, play state and speed; FLAC cache per state; listeners safe for the swap. |
 | `service-worker.js` | Precache `worker/take-gain.js`. |
-| `tests/` | Header and frame arithmetic for 24-bit; clap marking (share threshold, ±2 blocks) and P_voice (3rd-highest non-clap block); G including the GR_max and +30 dB caps; limiter never above the ceiling; 24 → 16 bit conversion (gain, dither range, clipping). |
+| `tests/` | Header and frame arithmetic for 24-bit; bang marking (noise clap, hollow clap, low thump; a loud passage is none) and P_voice; G including the GR_max and +30 dB caps; limiter never above the ceiling; 24 → 16 bit conversion (gain, dither range, clipping). |
 
 ---
 
@@ -253,7 +253,7 @@ both files, which compressed the singing of `kerstmis_stukjes2` by up to 3.9 dB.
 - The `src` swap mid-playback on iPad (gap, Media Session controls, lock screen).
 - Time to make the copy and the FLAC for a 30-minute take.
 - OPFS quota on Safari/iOS with a long take plus its copy.
-- The limiter on **raw takes recorded with the app** (no compressor): how far claps stand out, and
-  checking the 10 % threshold and the 3 kHz edge on unprocessed 48 kHz claps; whether loud
-  sibilants get marked; tuning GR_max and the release times by ear.
+- The limiter on more **raw takes recorded with the app** (no compressor), by ear: whether short loud
+  notes get limited with the 8 dB threshold, whether the risen noise is acceptable, and tuning GR_max
+  and the release times.
 - Time to make the limited copy and FLAC for a 30-minute take in the browser.
