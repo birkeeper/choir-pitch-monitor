@@ -3,7 +3,6 @@
 // along the top) or below 300 px of width (turned, along the left edge), along the longer side when the
 // window is small both ways; and to the large layout up to 420 px of width. With some hysteresis.
 
-import { lineRange } from '../js/mini-strip.js';
 import { miniModeFor, MINI_SCREEN_FRACTION, MINI_HYSTERESIS } from '../js/mini-mode.js';
 
 let failures = 0;
@@ -63,13 +62,6 @@ check('just below a quarter of the height is the strip', mode({ width: 1200, hei
         check(`phone ${w} x ${h}, portrait and landscape`, phone(w, h) === '' && phone(w, 0.8 * h) === ''
             && phone(h, w, true) === '' && phone(h, 0.7 * w, true) === '');
     }
-}
-
-{   // the range of the line over a band
-    const range = (values) => lineRange({ min: -100, max: 25, step: 25 }, values).join();
-    check('line range: small drift', range([0, -30, NaN]) === '-100,25');
-    check('line range: grows by whole steps', range([-130, 40]) === '-150,50');
-    check('line range: fixed without a step', lineRange({ min: 0, max: 100 }, [140]).join() === '0,100');
 }
 
 check('no size yet is the page', miniModeFor({ width: 0, height: 0, ...desktop }) === '');

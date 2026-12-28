@@ -12,14 +12,15 @@
 // on a vertical scale of its own for each band.
 
 import {
-    DRIFT_YELLOW, DRIFT_RED, SPREAD_YELLOW, SPREAD_RED, SPREAD_PLOT_MIN, SPREAD_PLOT_MAX, FRAME_DURATION,
+    DRIFT_YELLOW, DRIFT_RED, SPREAD_YELLOW, SPREAD_RED, FRAME_DURATION,
+    DRIFT_PLOT_MIN, DRIFT_PLOT_MAX, SPREAD_PLOT_MIN, SPREAD_PLOT_MAX,
 } from '../constants.js';
 import { COLORS, traceColor, latestIndex } from './time-chart.js';
 
 const BANDS = [
-    // min and max: the range of the line, in cents. With a step the range grows by whole steps to
-    // hold the values on show; without one the line stays at the edge.
-    { key: 'keyDrift', yellow: DRIFT_YELLOW, red: DRIFT_RED, min: -100, max: 25, step: 25 },
+    // min and max: the range of the line, in cents, as on the charts of the page. Beyond it the line
+    // stays at the edge.
+    { key: 'keyDrift', yellow: DRIFT_YELLOW, red: DRIFT_RED, min: DRIFT_PLOT_MIN, max: DRIFT_PLOT_MAX },
     { key: 'spread', yellow: SPREAD_YELLOW, red: SPREAD_RED, min: SPREAD_PLOT_MIN, max: SPREAD_PLOT_MAX },
 ];
 const LINE = '#fff';
@@ -31,17 +32,6 @@ const EMPTY = 'rgba(255, 255, 255, 0.06)'; // where a band has no value
 const CURSOR = 'rgba(0, 0, 0, 0.85)';      // dark, to stand out on the coloured bands and from the playhead
 const TAP_SLOP = 8;                       // px a finger may move and still count as a tap
 const TOUCH_CURSOR_HOLD_MS = 3000;        // how long the cursor stays after a finger is lifted
-
-/** The range [min, max] of a band's line that holds `values`. */
-export function lineRange({ min, max, step }, values) {
-    if (!step) { return [min, max]; }
-    for (const value of values) {
-        if (!Number.isFinite(value)) { continue; }
-        if (value < min) { min = Math.floor(value / step) * step; }
-        if (value > max) { max = Math.ceil(value / step) * step; }
-    }
-    return [min, max];
-}
 
 export class MiniStrip {
     #canvas;
@@ -229,7 +219,7 @@ export class MiniStrip {
         // From the fit before the window to the one after it, so that the line reaches both edges.
         const first = Math.max(0, latestIndex(time, this.#viewStart));
         const last = Math.min(time.length - 1, latestIndex(time, this.#viewStart + this.#span) + 1);
-        const [min, max] = lineRange(band, values.slice(first, last + 1));
+        const { min, max } = band;
         const inset = LINE_EDGE_WIDTH / 2;
         const y = (value) => top + inset
             + ((max - Math.min(max, Math.max(min, value))) / (max - min)) * (height - 2 * inset);

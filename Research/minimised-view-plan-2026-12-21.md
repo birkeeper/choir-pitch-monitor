@@ -53,7 +53,7 @@ smallest one on a 12.9 inch iPad Pro (4th generation) is about 375 x 488 px, mea
 | Values | Large, in the colour of the value. No trend arrow. The row is 76 px high, less in a small window (16% of its height or 21% of its width). |
 | Bands | Coloured along time as on the strips. They share all the height that is left: 148 px each at 375 x 488. |
 | Line | The value as a white line over the colours, with a dark edge so that it shows on yellow. Broken where there is no value. |
-| Drift scale | +25 to −100 cents, with a dashed line at 0. It grows in steps of 25 cents to hold the values on show. |
+| Drift scale | Fixed, +50 to −200 cents, as in the chart, with a dashed line at 0. |
 | Spread scale | Fixed, 0 to 100 cents, as in the chart. |
 | Time span | 0.12 s/px as elsewhere, so about 44 s at 375 px. |
 | Cursor | As on the strips: a dark line across both bands, and the values at the cursor in italics. |
