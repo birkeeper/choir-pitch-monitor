@@ -56,6 +56,7 @@ smallest one on a 12.9 inch iPad Pro (4th generation) is about 375 x 488 px, mea
 | Drift scale | Fixed, +50 to −200 cents, as in the chart, with a dashed line at 0. |
 | Spread scale | Fixed, 0 to 100 cents, as in the chart. |
 | Time span | 0.12 s/px as elsewhere, so about 44 s at 375 px. |
+| Scrolling | Along time, as on the full page's charts and in all minimised views: drag with the mouse, or with two fingers. Only while nothing is playing, recording or live, and if the recording is longer than the window. |
 | Cursor | As on the strips: a dark line across both bands, and the values at the cursor in italics. |
 | Time of the cursor | At the top right, in italics, only while there is a cursor: `−00:06`. Counted from the head (the end) while recording or monitoring and after live monitoring has stopped; from the beginning (`00:25`) for a paused or finished recording and for a file. The full page follows the same rule, in the format `−00:06.123`. |
 
@@ -75,7 +76,7 @@ One canvas holds both bands and runs on behind the spread's value, which stands 
 | Bars | Two strips, drift above spread. Each is coloured along time by its value, using the chart's green/yellow/red thresholds (`DRIFT_YELLOW`/`DRIFT_RED`, `SPREAD_YELLOW`/`SPREAD_RED` in `constants.js`). |
 | Time span | Same seconds per pixel as the big charts (`TIME_SECONDS_PER_PIXEL`, 0.12 s/px), so a longer strip shows more history. No fisheye. |
 | Values (right or top end) | Drift and spread, coloured by value. They show the cursor's values while a cursor is set. |
-| Cursor | Hover or touch on the strips, the same as on the charts. |
+| Cursor | Hover or touch on the strips, the same as on the charts. Dragging scrolls, as in the large layout. |
 | Extras | None: no level meter, no recording clock. |
 
 Layout of the horizontal strip (the vertical one is the same, turned anticlockwise):
@@ -145,7 +146,7 @@ sections above and "Settled while implementing" take precedence.
 
 - Pointer handlers copied in reduced form from `TimeChart`: a mouse hovers to set `axis.setCursor`, a
   finger scrubs and the cursor holds 3 s after lifting (`TOUCH_CURSOR_HOLD_MS`), a tap or click seeks
-  while a file is playing. No panning.
+  while a file is playing. No panning at first; added on 2026-12-28.
 - `offsetX` should already be in the rotated element's own coordinates in Chromium and Safari. Check
   this early. If it fails, compute the position from `clientY` in vertical mode.
 

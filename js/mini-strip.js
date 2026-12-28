@@ -85,44 +85,95 @@ export class MiniStrip {
     }
 
     /**
-     * As on the charts: a mouse or pen hovers the cursor and a click seeks; a finger scrubs the
-     * cursor, which stays a moment after it is lifted, and a tap seeks. The strip does not pan.
+     * As on the charts. A mouse or pen hovers the cursor and a click seeks; dragging pans the window,
+     * and the click that ends a drag does not seek. One finger scrubs the cursor, which stays a moment
+     * after it is lifted, and a tap seeks; two fingers dragging along the strip pan the window. Nothing
+     * pans while the window follows the playhead or the live edge (see TimeAxis.canPan).
      */
     #listen(onSeek) {
         const canvas = this.#canvas;
         const axis = this.#axis;
-        let press = null; // {id, x, moved} of the finger that is down
+        const fingers = new Map(); // pointerId -> place along the strip of each finger that is down
+        let press = null;    // {id, x, viewStart, moved}: the mouse button or the first finger
+        let panning = null;  // {x, viewStart}: the midpoint of two fingers when they went down
+        let dragged = false; // the last mouse press was a drag: its click must not seek
         let lastPointerType = 'mouse'; // of the latest pointerdown: Safari's click has no pointerType
+        const isTouch = (event) => event.pointerType === 'touch';
+        const midpoint = () => [...fingers.values()].reduce((sum, x) => sum + x, 0) / fingers.size;
+        const panTo = (x, from) => {
+            if (this.#width <= 0) { return; }
+            axis.setCursor(null);
+            axis.panBy(from.viewStart + ((from.x - x) / this.#width) * axis.viewSpan - axis.viewStart);
+        };
+
         canvas.addEventListener('pointerdown', (event) => {
             lastPointerType = event.pointerType;
-            if (event.pointerType !== 'touch') { return; }
-            if (press) { return; }
+            dragged = false;
+            if (event.pointerType === 'mouse' && event.button !== 0) { return; }
             const x = this.#along(event);
-            press = { id: event.pointerId, x, moved: false };
+            if (isTouch(event)) {
+                fingers.set(event.pointerId, x);
+                canvas.setPointerCapture(event.pointerId);
+                if (fingers.size === 2 && axis.canPan) {
+                    // The second finger turns the touch into a pan, not a tap or a scrub.
+                    if (press) { press.moved = true; }
+                    panning = { x: midpoint(), viewStart: axis.viewStart };
+                    axis.setCursor(null);
+                } else if (fingers.size === 1) {
+                    press = { id: event.pointerId, x, moved: false };
+                    axis.setCursor(this.#timeAt(x));
+                }
+                return;
+            }
+            if (!axis.canPan) { return; }
+            press = { id: event.pointerId, x, viewStart: axis.viewStart, moved: false };
             canvas.setPointerCapture(event.pointerId);
-            axis.setCursor(this.#timeAt(x));
         });
         canvas.addEventListener('pointermove', (event) => {
             const x = this.#along(event);
-            if (event.pointerType !== 'touch') {
+            if (isTouch(event)) {
+                if (!fingers.has(event.pointerId)) { return; }
+                fingers.set(event.pointerId, x);
+                if (panning) { panTo(midpoint(), panning); return; }
+                if (press?.id !== event.pointerId) { return; }
+                if (Math.abs(x - press.x) > TAP_SLOP) { press.moved = true; }
                 axis.setCursor(this.#timeAt(x));
                 return;
             }
-            if (press?.id !== event.pointerId) { return; }
-            if (Math.abs(x - press.x) > TAP_SLOP) { press.moved = true; }
+            if (press?.id === event.pointerId) {
+                if (Math.abs(x - press.x) > TAP_SLOP) { press.moved = true; }
+                if (press.moved) {
+                    dragged = true;
+                    panTo(x, press);
+                    return;
+                }
+            }
             axis.setCursor(this.#timeAt(x));
         });
         canvas.addEventListener('pointerleave', (event) => {
-            if (event.pointerType !== 'touch') { axis.setCursor(null); }
+            if (!isTouch(event)) { axis.setCursor(null); }
         });
         canvas.addEventListener('click', (event) => {
             // A touch is handled by the pointer events.
-            if (lastPointerType === 'touch' || press) { return; }
+            if (lastPointerType === 'touch' || dragged) { return; }
             const time = this.#timeAt(this.#along(event));
             if (time !== null) { onSeek(time); }
         });
         const lift = (event, cancelled) => {
-            if (press?.id !== event.pointerId) { return; }
+            if (!isTouch(event)) {
+                if (press?.id === event.pointerId) { press = null; }
+                return;
+            }
+            if (!fingers.delete(event.pointerId)) { return; }
+            if (panning) {
+                // The finger left behind must not seek or scrub when it is lifted in turn.
+                if (fingers.size < 2) { panning = null; }
+                if (press) { press.moved = true; }
+            }
+            if (press?.id !== event.pointerId) {
+                if (fingers.size === 0) { press = null; }
+                return;
+            }
             const tapped = !press.moved && !cancelled && axis.cursor !== null;
             press = null;
             if (tapped) { onSeek(axis.cursor); }
