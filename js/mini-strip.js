@@ -7,24 +7,46 @@
 // on its side, so its size is taken from clientWidth and clientHeight (its own, untransformed box;
 // getBoundingClientRect would give the turned one), and a pointer's place along it is worked out
 // from the screen position rather than offsetX.
+//
+// In the large layout the bands are high enough for a white line over the colours: the value itself,
+// on a vertical scale of its own for each band.
 
-import { DRIFT_YELLOW, DRIFT_RED, SPREAD_YELLOW, SPREAD_RED, FRAME_DURATION } from '../constants.js';
+import {
+    DRIFT_YELLOW, DRIFT_RED, SPREAD_YELLOW, SPREAD_RED, SPREAD_PLOT_MIN, SPREAD_PLOT_MAX, FRAME_DURATION,
+} from '../constants.js';
 import { COLORS, traceColor, latestIndex } from './time-chart.js';
 
 const BANDS = [
-    { key: 'keyDrift', yellow: DRIFT_YELLOW, red: DRIFT_RED },
-    { key: 'spread', yellow: SPREAD_YELLOW, red: SPREAD_RED },
+    // min and max: the range of the line, in cents. With a step the range grows by whole steps to
+    // hold the values on show; without one the line stays at the edge.
+    { key: 'keyDrift', yellow: DRIFT_YELLOW, red: DRIFT_RED, min: -100, max: 25, step: 25 },
+    { key: 'spread', yellow: SPREAD_YELLOW, red: SPREAD_RED, min: SPREAD_PLOT_MIN, max: SPREAD_PLOT_MAX },
 ];
-const BAND_GAP = 3;                       // px between the two bands
+const LINE = '#fff';
+const LINE_WIDTH = 2.5;
+const LINE_EDGE = 'rgba(0, 0, 0, 0.55)';   // around the line, which would be lost on yellow without it
+const LINE_EDGE_WIDTH = 5;
+const ZERO_LINE = 'rgba(0, 0, 0, 0.45)';   // no drift
 const EMPTY = 'rgba(255, 255, 255, 0.06)'; // where a band has no value
 const CURSOR = 'rgba(0, 0, 0, 0.85)';      // dark, to stand out on the coloured bands and from the playhead
 const TAP_SLOP = 8;                       // px a finger may move and still count as a tap
 const TOUCH_CURSOR_HOLD_MS = 3000;        // how long the cursor stays after a finger is lifted
 
+/** The range [min, max] of a band's line that holds `values`. */
+export function lineRange({ min, max, step }, values) {
+    if (!step) { return [min, max]; }
+    for (const value of values) {
+        if (!Number.isFinite(value)) { continue; }
+        if (value < min) { min = Math.floor(value / step) * step; }
+        if (value > max) { max = Math.ceil(value / step) * step; }
+    }
+    return [min, max];
+}
+
 export class MiniStrip {
     #canvas;
     #axis;
-    #turned;
+    #layout;
     #data = null;
     #background = document.createElement('canvas');
     #width = 0;
@@ -39,12 +61,13 @@ export class MiniStrip {
      * @param {HTMLCanvasElement} canvas
      * @param {import('./time-axis.js').TimeAxis} axis shared with the charts
      * @param {(seconds:number)=>void} onSeek called for a click or a tap
-     * @param {()=>boolean} turned whether the strip is turned a quarter anticlockwise
+     * @param {()=>{turned:boolean, gap:number, lines:boolean}} layout whether the strip is turned a
+     *     quarter anticlockwise, the pixels between the bands, and whether to draw the lines
      */
-    constructor(canvas, axis, onSeek, turned) {
+    constructor(canvas, axis, onSeek, layout) {
         this.#canvas = canvas;
         this.#axis = axis;
-        this.#turned = turned;
+        this.#layout = layout;
         new ResizeObserver(() => this.#resize()).observe(canvas);
         axis.subscribe(() => this.#onAxisChange());
         this.#listen(onSeek);
@@ -60,7 +83,7 @@ export class MiniStrip {
     /** Pixel along the strip (from its start, the controls' end) of a pointer event. */
     #along(event) {
         const box = this.#canvas.getBoundingClientRect();
-        return this.#turned() ? box.bottom - event.clientY : event.clientX - box.left;
+        return this.#layout().turned ? box.bottom - event.clientY : event.clientX - box.left;
     }
 
     /** The time at a pixel along the strip; null past the end of the recording. */
@@ -143,9 +166,17 @@ export class MiniStrip {
         this.#draw();
     }
 
-    get #bandHeight() { return (this.#height - BAND_GAP) / 2; }
+    /** The top of each band, and their height. */
+    #bands() {
+        const { gap } = this.#layout();
+        const height = Math.max(0, (this.#height - gap) / 2);
+        return { tops: BANDS.map((_, index) => index * (height + gap)), height };
+    }
 
-    /** The bands into the background canvas: one column of colour per pixel along the strip. */
+    /**
+     * The bands into the background canvas: one column of colour per pixel along the strip, and the
+     * lines over them where the layout has them.
+     */
     #render() {
         const axis = this.#axis;
         this.#viewStart = axis.viewStart;
@@ -155,9 +186,10 @@ export class MiniStrip {
         const context = this.#background.getContext('2d');
         context.setTransform(this.#ratio, 0, 0, this.#ratio, 0, 0);
         context.clearRect(0, 0, this.#width, this.#height);
-        const bandHeight = this.#bandHeight;
+        const { tops, height: bandHeight } = this.#bands();
+        const { lines } = this.#layout();
         BANDS.forEach((band, index) => {
-            const top = index * (bandHeight + BAND_GAP);
+            const top = tops[index];
             context.fillStyle = EMPTY;
             context.fillRect(0, top, this.#width, bandHeight);
             if (!this.#data || this.#duration <= 0 || this.#span <= 0) { return; }
@@ -186,7 +218,59 @@ export class MiniStrip {
                 }
             }
             flush(this.#width);
+            if (lines) { this.#renderLine(context, band, top, bandHeight); }
         });
+    }
+
+    /** The value of a band as a line over its colours, broken where there is no value. */
+    #renderLine(context, band, top, height) {
+        const { time } = this.#data;
+        const values = this.#data[band.key];
+        // From the fit before the window to the one after it, so that the line reaches both edges.
+        const first = Math.max(0, latestIndex(time, this.#viewStart));
+        const last = Math.min(time.length - 1, latestIndex(time, this.#viewStart + this.#span) + 1);
+        const [min, max] = lineRange(band, values.slice(first, last + 1));
+        const inset = LINE_EDGE_WIDTH / 2;
+        const y = (value) => top + inset
+            + ((max - Math.min(max, Math.max(min, value))) / (max - min)) * (height - 2 * inset);
+
+        context.save();
+        context.beginPath();
+        context.rect(0, top, this.#width, height);
+        context.clip();
+        if (min < 0 && max > 0) {
+            context.strokeStyle = ZERO_LINE;
+            context.lineWidth = 1;
+            context.setLineDash([4, 4]);
+            context.beginPath();
+            context.moveTo(0, y(0));
+            context.lineTo(this.#width, y(0));
+            context.stroke();
+            context.setLineDash([]);
+        }
+        context.beginPath();
+        let drawing = false;
+        for (let i = first; i <= last; i++) {
+            if (!Number.isFinite(values[i])) { drawing = false; continue; }
+            if (drawing) {
+                context.lineTo(this.#x(time[i]), y(values[i]));
+            } else {
+                context.moveTo(this.#x(time[i]), y(values[i]));
+                drawing = true;
+            }
+        }
+        // The latest value holds until the next fit, as its colour does.
+        if (drawing && last === time.length - 1) {
+            context.lineTo(this.#x(this.#duration), y(values[last]));
+        }
+        context.lineJoin = 'round';
+        context.strokeStyle = LINE_EDGE;
+        context.lineWidth = LINE_EDGE_WIDTH;
+        context.stroke();
+        context.strokeStyle = LINE;
+        context.lineWidth = LINE_WIDTH;
+        context.stroke();
+        context.restore();
     }
 
     #x(seconds) { return ((seconds - this.#viewStart) / this.#span) * this.#width; }
@@ -200,14 +284,18 @@ export class MiniStrip {
         context.drawImage(this.#background, 0, 0);
         if (this.#duration <= 0 || this.#span <= 0) { return; }
         context.setTransform(this.#ratio, 0, 0, this.#ratio, 0, 0);
+        const { tops, height } = this.#bands();
         const across = (seconds, color, width) => {
             const x = this.#x(seconds);
             if (x < 0 || x > this.#width) { return; }
             context.strokeStyle = color;
             context.lineWidth = width;
             context.beginPath();
-            context.moveTo(x, 0);
-            context.lineTo(x, this.#height);
+            // Over the bands only: the large layout has a value between them.
+            for (const top of tops) {
+                context.moveTo(x, top);
+                context.lineTo(x, top + height);
+            }
             context.stroke();
         };
         across(this.#axis.playhead, COLORS.playhead, 1.5);

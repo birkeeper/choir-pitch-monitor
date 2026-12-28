@@ -42,7 +42,8 @@ import {
 // Set by version.js, which the page loads before this module; it also names the service worker's cache.
 const VERSION = self.APP_VERSION;
 
-// The minimised view on show: 'h' (a strip along the top), 'v' (turned, along the left edge) or ''
+// The minimised view on show: 'h' (a strip along the top), 'v' (turned, along the left edge), 'c' (the
+// large layout, which fills a narrow window) or ''
 // (the page). Set by watchMiniMode near the end of this module; declared here because functions that
 // run while the module starts (updateOtherKeys, renderControls) look at it.
 let miniMode = '';
@@ -105,6 +106,7 @@ const elements = {
     miniStrip: document.getElementById('miniStrip'),
     miniDrift: document.getElementById('miniDrift'),
     miniSpread: document.getElementById('miniSpread'),
+    miniTime: document.getElementById('miniTime'),
     miniAlert: document.getElementById('miniAlert'),
 };
 
@@ -171,7 +173,12 @@ const seek = (seconds) => {
 };
 const ensembleChart = new EnsembleChart(elements.chart, elements.chartTooltip, axis, seek);
 const pitchChart = new PitchChart(elements.pitchChart, elements.pitchTooltip, axis, seek);
-const miniStrip = new MiniStrip(elements.miniStrip, axis, seek, () => miniMode === 'v');
+const miniStrip = new MiniStrip(elements.miniStrip, axis, seek, () => ({
+    turned: miniMode === 'v',
+    // In the large layout the spread's value stands between the bands.
+    gap: miniMode === 'c' ? elements.miniSpread.parentElement.offsetHeight : 3,
+    lines: miniMode === 'c',
+}));
 
 /** Everything about the recording currently loaded. Null until one is analysed. */
 let session = null;
@@ -1421,11 +1428,21 @@ function renderMiniValues() {
         DRIFT_YELLOW, DRIFT_RED, atCursor);
     showMiniValue(elements.miniSpread, index >= 0 ? ensemble.spread[index] : NaN, false,
         SPREAD_YELLOW, SPREAD_RED, atCursor);
+    elements.miniTime.textContent = atCursor ? formatOffset(axis.cursor - axis.playhead) : '';
 
     const listening = state === 'live' || isTaking();
     // Until the first fit the starting key is all there is to show.
     elements.miniKeyLabel.textContent = listening && index >= 0 ? ensemble.keyName[index] : elements.key.value;
     elements.miniKeyBox.title = listening ? 'Current key (tap to change the starting key)' : 'Starting key';
+}
+
+/** A time from the playhead (the live edge while the microphone is in use), as -mm:ss. */
+function formatOffset(seconds) {
+    const rounded = Math.round(seconds);
+    const sign = rounded < 0 ? '\u2212' : rounded > 0 ? '+' : '';
+    const size = Math.abs(rounded);
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
 }
 
 function showMiniValue(element, value, signed, yellow, red, atCursor) {

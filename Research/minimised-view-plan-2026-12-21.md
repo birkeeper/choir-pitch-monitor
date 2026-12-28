@@ -1,18 +1,72 @@
 # Minimised live view: design and implementation plan
 
-Date: 2026-12-21. Branch: `minimised-view`. Status: implemented 2026-12-21 (`js/mini-mode.js`,
-`js/mini-strip.js`, `tests/mini-mode.test.mjs`); checked in headless Chrome, not yet on an iPad.
+Date: 2026-12-21, updated 2026-12-28. Branch: `minimised-view`. Status: the strips were implemented on
+2026-12-21, the large layout and switching by width on 2026-12-28 (`js/mini-mode.js`,
+`js/mini-strip.js`, `tests/mini-mode.test.mjs`). Checked in headless Chrome, not yet on an iPad with
+the large layout.
 
 ## Purpose
 
-A very narrow live view, so the conductor can see that the choir has sagged. It should fit in Split View
+A small live view, so the conductor can see that the choir has sagged. It should fit in Split View
 or Slide Over on iPadOS, and in any small desktop window.
 
-## Design decisions
+The large layout was added because Slide Over windows cannot be made small enough for the strips. The
+smallest one on a 12.9 inch iPad Pro (4th generation) is about 375 x 488 px, measured from a screenshot
+(± 4 px): 37% x 36% of the screen in portrait.
+
+## The views and when they switch
+
+| View | `data-mini` | Appears when | Goes away when |
+|---|---|---|---|
+| Horizontal strip | `h` | height below 25% of the screen height | height reaches 27% |
+| Vertical strip | `v` | width below 300 px | width reaches 324 px |
+| Large layout | `c` | width from 300 to 420 px, any height above the horizontal strip's limit | width reaches 454 px, or a strip takes over |
+| Full page | none | in all other cases | |
+
+- Sizes are CSS pixels (points on an iPad). The second limit is the first plus 8% (`MINI_HYSTERESIS`),
+  so that the view does not flicker while the window is resized.
+- Switching is automatic; there is no button. A narrow window shows the full page again once it is
+  made wider.
+- The large layout depends on the width only, because its bands fill whatever height there is.
+- The vertical strip has a fixed limit rather than 25% of the screen width. On a 1920 px wide screen
+  that would be 480 px, and the large layout would never appear.
+- **Phones:** an app that fills the screen shows the full page. `v` and `c` therefore need a window
+  narrower than 70% of the screen width.
+- Pinch-zoom is ignored, because iOS may then report a smaller window.
+- Small both ways: the strip runs along the window's longer side.
+
+## The large layout
+
+```
+┌──────────────────────────┐
+│ ● ⬇ 🎤 [none] [+] −00:06 │  controls; time of the cursor
+│ drift              −66 ¢ │  value
+│ ▓▓▓▓▓▓ band with line ▓▓ │
+│ spread               2 ¢ │  value
+│ ▓▓▓▓▓▓ band with line ▓▓ │
+└──────────────────────────┘
+```
 
 | Topic | Decision |
 |---|---|
-| When it switches | The window is below ¼ of the screen height (horizontal strip, full width), or below ¼ of the screen width (vertical strip, full height). |
+| Controls | The same as on the strips, in a row at the top. |
+| Values | Large, in the colour of the value. No trend arrow. The row is 76 px high, less in a small window (16% of its height or 21% of its width). |
+| Bands | Coloured along time as on the strips. They share all the height that is left: 148 px each at 375 x 488. |
+| Line | The value as a white line over the colours, with a dark edge so that it shows on yellow. Broken where there is no value. |
+| Drift scale | +25 to −100 cents, with a dashed line at 0. It grows in steps of 25 cents to hold the values on show. |
+| Spread scale | Fixed, 0 to 100 cents, as in the chart. |
+| Time span | 0.12 s/px as elsewhere, so about 44 s at 375 px. |
+| Cursor | As on the strips: a dark line across both bands, and the values at the cursor in italics. |
+| Time of the cursor | At the top right, in italics, only while there is a cursor: `−00:06`. Counted from the live edge while recording or monitoring, otherwise from the playhead (`+00:01` after it, `00:00` at it). |
+
+One canvas holds both bands and runs on behind the spread's value, which stands in the gap between them.
+`MiniStrip` gets the gap, the turn and whether to draw the lines from a `layout()` callback.
+
+## Design decisions for the strips
+
+| Topic | Decision |
+|---|---|
+| When it switches | See the table above. |
 | Strip thickness | Under 2 cm. If the window is thicker, the strip sits against one edge and the rest stays blank. |
 | Vertical strip | The horizontal strip turned 90° anticlockwise: controls at the bottom, values at the top, text reads bottom-to-top. |
 | Controls (left or bottom end) | Record/stop toggle, download button after a take (default file name, no name field), microphone, first key, other keys. |
@@ -47,16 +101,19 @@ In a strip under 2 cm, menus drawn by the page are clipped to the window. Native
 
 ## Implementation plan
 
+This is the plan of 2026-12-21 for the strips. Section 1 has been brought up to date; elsewhere the
+sections above and "Settled while implementing" take precedence.
+
 ### 1. Detecting the mode (new `js/mini-mode.js`)
 
-- On `resize` and `orientationchange`, compare `innerHeight` with ¼ of the screen height and `innerWidth`
-  with ¼ of the screen width, using the dimensions for the current orientation. On iOS, `screen.width`
-  and `screen.height` do not swap when the iPad rotates, so the code takes the minimum and maximum of
-  the two and uses `matchMedia('(orientation: …)')`.
+- On `resize` (of the window and the visual viewport) and `orientationchange`, compare `innerHeight` and
+  `innerWidth` with the limits in the table above, using the screen's dimensions for the current
+  orientation. On iOS, `screen.width` and `screen.height` do not swap when the iPad rotates, so the code
+  takes the longer and shorter side and asks for the orientation separately.
 - If both sizes are under the threshold, pick the direction by the window's shape.
-- A few percent of hysteresis, so dragging the window edge near the threshold does not make the layout
+- 8% of hysteresis, so dragging the window edge near the threshold does not make the layout
   flicker.
-- Set `body.dataset.mini = 'h' | 'v' | ''`. The CSS takes it from there.
+- Set `body.dataset.mini = 'h' | 'v' | 'c' | ''`. The CSS takes it from there.
 
 ### 2. Markup and CSS (`pitch_monitor.html`, `pitch_monitor.css`)
 
@@ -99,7 +156,7 @@ In a strip under 2 cm, menus drawn by the page are clipped to the window. Native
   full-view readouts (`#driftNow`, `#spreadNow`, `#keyNow`) and the mini ones, and sets the mini
   values' colour with `traceColor(DRIFT_YELLOW, DRIFT_RED, drift)` and
   `traceColor(SPREAD_YELLOW, SPREAD_RED, spread)`.
-- Cursor values get a light visual mark (an outline or italics), so the conductor can tell them from
+- Cursor values are shown in italics, so the conductor can tell them from
   live values.
 
 ### 6. Controls
@@ -150,6 +207,18 @@ In a strip under 2 cm, menus drawn by the page are clipped to the window. Native
 - Unit tests in `tests/` for the threshold, orientation and hysteresis logic, if the existing setup can
   run DOM-free modules.
 
+Still to check on an iPad for the large layout:
+
+- The window's top bar in Slide Over does not cover the controls.
+- The values and the line can be read from where the conductor stands.
+- The smallest Slide Over window is indeed narrower than 420 px, also on other iPad models.
+- Rotating, and resizing across 420 and 454 px, while recording.
+- Touch: the values and the time of the cursor, which stay for 3 s.
+- The analysis keeps up ("analysis falling behind" does not appear).
+
+An iPad with the same `APP_VERSION` already installed keeps the old files, so `version.js` has to change
+before testing there.
+
 ## Risks to check first
 
 1. iOS `screen` dimensions when the iPad rotates, and in Split View or Slide Over.
@@ -162,7 +231,7 @@ In a strip under 2 cm, menus drawn by the page are clipped to the window. Native
 - Errors and warnings in the strip: a round `!` mark at its end (red for an error, yellow for warnings
   only). A tap shows the messages in the system's `alert()` and clears the mark. The page's own alerts
   stay, so they are there when the window grows again.
-- Cursor values: italic, with a dotted underline. The cursor line on the bands is dark, the playhead
+- Cursor values: italic. The cursor line on the bands is dark, the playhead
   light.
 - The strip computes a pointer's place from `clientX`/`clientY` and the canvas's turned box, not from
   `offsetX`, so risk 2 does not apply.

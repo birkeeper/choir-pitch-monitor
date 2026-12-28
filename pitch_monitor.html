@@ -19,7 +19,8 @@
 </head>
 <body>
 <!-- The minimised view: a thin strip shown instead of the page when the window is very short (along
-     the top) or very narrow (turned, along the left edge). See js/mini-mode.js. Its controls stand in
+     the top) or very narrow (turned, along the left edge), or a larger layout that fills the window
+     when it is fairly narrow. See js/mini-mode.js. Its controls stand in
      for the page's own, which stay where they are, hidden. -->
 <div id="mini" class="mini">
     <div class="mini-controls">
@@ -43,6 +44,7 @@
         <div class="mini-value"><span class="mini-value-name">drift</span><span id="miniDrift" class="mini-value-number">&ndash;</span></div>
         <div class="mini-value"><span class="mini-value-name">spread</span><span id="miniSpread" class="mini-value-number">&ndash;</span></div>
     </div>
+    <span id="miniTime" class="mini-time" aria-label="Time of the cursor from the playhead"></span>
     <button id="miniAlert" class="mini-alert d-none" aria-label="Show the message">!</button>
 </div>
 <!-- The other keys' menu of the strip where there is no native one (see #miniOtherKeysButton): upright,
