@@ -109,6 +109,6 @@ export class PitchChart extends TimeChart {
     /** The pitches of the cursor's frame, low to high, as the ensemble chart used to list them. */
     describeCursor(frame, time) {
         if (!this.#data) { return null; }
-        return [formatTimeFine(time), '\n', ...notesNodes(this.#data.notesAt(frame))];
+        return [formatTimeFine(this.axis.shownTime(time)), '\n', ...notesNodes(this.#data.notesAt(frame))];
     }
 }

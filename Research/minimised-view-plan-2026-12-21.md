@@ -57,7 +57,7 @@ smallest one on a 12.9 inch iPad Pro (4th generation) is about 375 x 488 px, mea
 | Spread scale | Fixed, 0 to 100 cents, as in the chart. |
 | Time span | 0.12 s/px as elsewhere, so about 44 s at 375 px. |
 | Cursor | As on the strips: a dark line across both bands, and the values at the cursor in italics. |
-| Time of the cursor | At the top right, in italics, only while there is a cursor: `−00:06`. Counted from the live edge while recording or monitoring, otherwise from the playhead (`+00:01` after it, `00:00` at it). |
+| Time of the cursor | At the top right, in italics, only while there is a cursor: `−00:06`. Counted from the head (the end) while recording or monitoring and after live monitoring has stopped; from the beginning (`00:25`) for a paused or finished recording and for a file. The full page follows the same rule, in the format `−00:06.123`. |
 
 One canvas holds both bands and runs on behind the spread's value, which stands in the gap between them.
 `MiniStrip` gets the gap, the turn and whether to draw the lines from a `layout()` callback.

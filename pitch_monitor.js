@@ -27,7 +27,7 @@ import { extractPeaks } from './worker/notes.js';
 import { KEY_SIGNATURES } from './worker/ensemble.js';
 import { trackEnsemble } from './worker/ensemble-pipeline.js';
 import { TimeAxis } from './js/time-axis.js';
-import { latestIndex, formatCents, traceColor } from './js/time-chart.js';
+import { latestIndex, formatCents, formatTimeShort, traceColor } from './js/time-chart.js';
 import { watchMiniMode } from './js/mini-mode.js';
 import { MiniStrip } from './js/mini-strip.js';
 import { EnsembleChart } from './js/ensemble-chart.js';
@@ -449,6 +449,7 @@ async function analyse(file) {
 /** Point the charts at a new recording (a session), or at none (null). */
 function showRecording(newSession) {
     axis.setRecording(newSession?.audioSeconds ?? 0, newSession?.frames ?? 0);
+    axis.setFromHead(countsFromHead());
     if (!newSession) {
         ensembleChart.setData(null);
         pitchChart.setData(null);
@@ -739,10 +740,20 @@ function closeMicrophone() {
 
 // --- states ---------------------------------------------------------------------------------
 
+/**
+ * Whether times at the cursor count back from the head: while the microphone is analysed, and after a
+ * live session, which has no recording. A take (paused or finished) and a file count from their start.
+ */
+function countsFromHead() {
+    return state === 'live' || state === 'recording'
+        || (state === 'idle' && session !== null && session.source === null);
+}
+
 function setState(next) {
     state = next;
     // While audio is being taken in, the charts show the newest two minutes; otherwise the playhead's.
     axis.setLive(next === 'live' || next === 'recording');
+    axis.setFromHead(countsFromHead());
     // The screen stays on while the microphone is in use (a locked phone stops the microphone).
     keepScreenOn(next === 'live' || next === 'recording');
     renderControls();
@@ -1609,21 +1620,12 @@ function renderMiniValues() {
         DRIFT_YELLOW, DRIFT_RED, atCursor);
     showMiniValue(elements.miniSpread, index >= 0 ? ensemble.spread[index] : NaN, false,
         SPREAD_YELLOW, SPREAD_RED, atCursor);
-    elements.miniTime.textContent = atCursor ? formatOffset(axis.cursor - axis.playhead) : '';
+    elements.miniTime.textContent = atCursor ? formatTimeShort(axis.shownTime(axis.cursor)) : '';
 
     const listening = state === 'live' || isTaking();
     // Until the first fit the starting key is all there is to show.
     elements.miniKeyLabel.textContent = listening && index >= 0 ? ensemble.keyName[index] : elements.key.value;
     elements.miniKeyBox.title = listening ? 'Current key (tap to change the starting key)' : 'Starting key';
-}
-
-/** A time from the playhead (the live edge while the microphone is in use), as -mm:ss. */
-function formatOffset(seconds) {
-    const rounded = Math.round(seconds);
-    const sign = rounded < 0 ? '\u2212' : rounded > 0 ? '+' : '';
-    const size = Math.abs(rounded);
-    const pad = (value) => String(value).padStart(2, '0');
-    return `${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
 }
 
 function showMiniValue(element, value, signed, yellow, red, atCursor) {

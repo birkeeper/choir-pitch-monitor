@@ -66,10 +66,21 @@ export function formatTime(seconds) {
     return `${minutes}:${String(Math.floor(seconds - 60 * minutes)).padStart(2, '0')}`;
 }
 
-/** Time to a millisecond, which is finer than a frame (11.6 ms). */
+/** Time as mm:ss.mmm, with a minus sign if negative: finer than a frame (11.6 ms). */
 export function formatTimeFine(seconds) {
-    const minutes = Math.floor(seconds / 60);
-    return `${minutes}:${(seconds - 60 * minutes).toFixed(3).padStart(6, '0')}`;
+    const ms = Math.round(seconds * 1000);
+    const size = Math.abs(ms);
+    const pad = (value, digits) => String(value).padStart(digits, '0');
+    return `${ms < 0 ? '\u2212' : ''}${pad(Math.floor(size / 60000), 2)}:`
+        + `${pad(Math.floor(size / 1000) % 60, 2)}.${pad(size % 1000, 3)}`;
+}
+
+/** Time as mm:ss, with a minus sign if negative. */
+export function formatTimeShort(seconds) {
+    const rounded = Math.round(seconds);
+    const size = Math.abs(rounded);
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${rounded < 0 ? '\u2212' : ''}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
 }
 
 /** A cents value for display; '–' where there is none. */

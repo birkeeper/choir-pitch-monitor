@@ -119,7 +119,7 @@ export class EnsembleChart extends TimeChart {
         const drift = index >= 0 ? this.#data.keyDrift[index] : NaN;
         const spread = index >= 0 ? this.#data.spread[index] : NaN;
         const key = this.#data.multiKey && index >= 0 ? `  key ${this.#data.keyName[index]}` : '';
-        return [`${formatTimeFine(time)}  drift ${formatCents(drift, true)}`
+        return [`${formatTimeFine(this.axis.shownTime(time))}  drift ${formatCents(drift, true)}`
             + `  spread ${formatCents(spread, false)}${key}`];
     }
 }

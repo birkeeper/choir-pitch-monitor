@@ -22,6 +22,7 @@ export class TimeAxis {
     #duration = 0;       // s, the whole recording
     #viewStart = 0;      // s, the window on show
     #viewEnd = 0;
+    #fromHead = false;   // see setFromHead
     #live = false;       // the window follows the end of a growing recording
     #playing = false;    // the audio is playing: the window follows the playhead
     #plotWidth = TIME_DEFAULT_PLOT_WIDTH;   // px, which sets how long the window is
@@ -102,6 +103,16 @@ export class TimeAxis {
 
     /** While true, the window shows the end of the recording as it grows. */
     setLive(live) { this.#live = live; }
+
+    /** Whether the time at the cursor is counted from the head (the end) rather than the beginning. */
+    setFromHead(fromHead) {
+        if (fromHead === this.#fromHead) { return; }
+        this.#fromHead = fromHead;
+        this.#notify();
+    }
+
+    /** A time as it is shown at the cursor: from the beginning, or from the head and so negative. */
+    shownTime(seconds) { return this.#fromHead ? seconds - this.snap(this.#duration) : seconds; }
 
     /** Whether the audio is playing. */
     setPlaying(playing) { this.#playing = playing; }

@@ -163,4 +163,15 @@ check('a plot of the default width shows two minutes', near(TIME_DEFAULT_PLOT_WI
     check('live, wider: the newest three minutes', near(live.viewStart, 320) && near(live.viewEnd, 500), view(live));
 }
 
+{   // the time shown at the cursor
+    const axis = new TimeAxis();
+    axis.setRecording(60, frames(60));
+    check('from the beginning', axis.shownTime(10) === 10);
+    axis.setFromHead(true);
+    check('from the head', Math.abs(axis.shownTime(10) + 50) < 2 * FRAME_DURATION, axis.shownTime(10).toFixed(3));
+    axis.setPlayhead(20);
+    check('from the head, wherever the playhead is', Math.abs(axis.shownTime(10) + 50) < 2 * FRAME_DURATION);
+    check('the head itself is 0', axis.shownTime(axis.snap(60)) === 0);
+}
+
 process.exit(failures ? 1 : 0);

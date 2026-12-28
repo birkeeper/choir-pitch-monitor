@@ -472,7 +472,7 @@ body[data-mini="c"] .mini {
 
 body[data-mini="c"] .mini-controls { grid-area: 1 / 1; }
 body[data-mini="c"] .mini-alert { grid-area: 1 / 3; }
-/* Where the cursor is, from the playhead or the live edge; italic, as the values at the cursor are. */
+/* The time of the cursor, from the head or the beginning; italic, as the values at the cursor are. */
 body[data-mini="c"] .mini-time {
     grid-area: 1 / 2;
     display: block;
