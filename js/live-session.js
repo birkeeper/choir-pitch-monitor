@@ -16,12 +16,12 @@ import { N_BINS, DEFAULT_THRESHOLD, DEFAULT_REFINE, REFERENCE_A4 } from '../cons
 
 const PEAK_OPTIONS = { threshold: DEFAULT_THRESHOLD, refine: DEFAULT_REFINE, referenceA4: REFERENCE_A4 };
 
-/** Float samples to 16-bit integers, clipping what lies outside -1..1. */
-function toInt16(block) {
-    const out = new Int16Array(block.length);
+/** Float samples to 24-bit integers (in an Int32Array), clipping what lies outside -1..1. */
+export function toInt24(block) {
+    const out = new Int32Array(block.length);
     for (let i = 0; i < block.length; i++) {
         const value = block[i];
-        out[i] = value >= 1 ? 32767 : value <= -1 ? -32768 : Math.round(value < 0 ? value * 32768 : value * 32767);
+        out[i] = value >= 1 ? 8388607 : value <= -1 ? -8388608 : Math.round(value < 0 ? value * 8388608 : value * 8388607);
     }
     return out;
 }
@@ -92,8 +92,8 @@ export class LiveSession {
             this.gaps.frames += gap.frames;
         }
         this.#recordedFrames += block.length / this.channels;
-        // The disk gets a 16-bit copy; the worker gets the float block itself.
-        this.#recorder?.write(toInt16(block));
+        // The disk gets a 24-bit copy; the worker gets the float block itself.
+        this.#recorder?.write(toInt24(block));
         this.#worker.postMessage({ type: 'LIVE_AUDIO', samples: block.buffer }, [block.buffer]);
     }
 
@@ -140,7 +140,7 @@ export class LiveSession {
 
     /**
      * Stop taking audio; for a take, close the file so that what is recorded can be played.
-     * @returns {Promise<{file:File, frames:number}|null>}
+     * @returns {Promise<{file:File, frames:number, levels:{peak:number, voice:number}}|null>}
      */
     async pause() {
         this.#paused = true;
@@ -154,7 +154,7 @@ export class LiveSession {
 
     /**
      * End the session: analyse the tail and, for a take, finish the file.
-     * @returns {Promise<{frames:number, file:File|null, recordedFrames:number}>}
+     * @returns {Promise<{frames:number, file:File|null, recordedFrames:number, levels:object|null}>}
      */
     async finish() {
         this.#ended = true;
@@ -164,11 +164,12 @@ export class LiveSession {
         const result = await done;
         let file = null;
         let recordedFrames = 0;
+        let levels = null;
         if (this.#recorder) {
-            ({ file, frames: recordedFrames } = await this.#recorder.finish());
+            ({ file, frames: recordedFrames, levels } = await this.#recorder.finish());
         }
         this.frames = result.frames;
-        return { frames: result.frames, file, recordedFrames };
+        return { frames: result.frames, file, recordedFrames, levels };
     }
 
     /** Drop the session without finishing: nothing more is analysed and a take is deleted. */

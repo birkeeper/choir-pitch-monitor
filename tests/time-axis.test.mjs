@@ -3,7 +3,7 @@
 // that the fisheye keeps the window's edges where they are.
 
 import { TimeAxis } from '../js/time-axis.js';
-import { FRAME_DURATION, TIME_SECONDS_PER_PIXEL, TIME_DEFAULT_PLOT_WIDTH } from '../constants.js';
+import { FRAME_DURATION, TIME_SECONDS_PER_PIXEL, TIME_DEFAULT_PLOT_WIDTH, FISHEYE_D_MAX } from '../constants.js';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -87,27 +87,46 @@ check('a plot of the default width shows two minutes', near(TIME_DEFAULT_PLOT_WI
     check('frames still arriving do not throw the window away', axis.viewEnd >= 400, view(axis));
 }
 
-{   // the fisheye: window edges fixed, focus fixed
+{   // the fisheye: the focus fixed, and a lens of D_max either side of it wherever the focus is. Near
+    // the edge of the window it runs on past it (the charts clip what lands outside), so that the
+    // magnification stays symmetrical around the focus.
     const axis = new TimeAxis();
     axis.setRecording(600, frames(600));
-    axis.setPlayhead(300);                        // window [288, 408]
+    axis.setPlayhead(300);                        // window [288, 408], the focus 12 s from its start
     axis.setZoom(4);
     const focus = axis.focus;
     check('zoom 4: the focus does not move', near(axis.map(focus, focus), focus));
-    check('zoom 4: the window start stays', near(axis.map(axis.viewStart, focus), axis.viewStart));
-    check('zoom 4: the window end stays', near(axis.map(axis.viewEnd, focus), axis.viewEnd));
+    let symmetric = true;
+    for (const d of [1, 5, 12, 30, 59]) {
+        if (!near(axis.map(focus - d, focus) - focus, -(axis.map(focus + d, focus) - focus))) { symmetric = false; }
+    }
+    check('zoom 4: the lens is symmetrical around the focus, also across the window start', symmetric);
+    check('zoom 4: the lens is not cut off at the window start', axis.map(axis.viewStart, focus) < axis.viewStart);
+    check('zoom 4: the lens edges stay',
+        near(axis.map(focus - FISHEYE_D_MAX, focus), focus - FISHEYE_D_MAX) && near(axis.map(focus + FISHEYE_D_MAX, focus), focus + FISHEYE_D_MAX));
+    check('zoom 4: beyond the lens nothing moves',
+        axis.map(focus + FISHEYE_D_MAX + 1, focus) === focus + FISHEYE_D_MAX + 1 && axis.map(focus - FISHEYE_D_MAX - 7, focus) === focus - FISHEYE_D_MAX - 7);
     check('zoom 4: a time near the focus is pushed away from it', axis.map(focus + 5, focus) > focus + 5);
     check('zoom 4: unmap undoes map', near(axis.unmap(axis.map(focus + 5, focus), focus), focus + 5));
     check('zoom 4: magnification is above 1 at the focus', axis.magnification(focus + 1, focus) > 1);
-    // At the live edge the lens may only reach to the left, inside the window.
+    // At the live edge the focus is the newest moment, at the end of the window: the lens there is the
+    // same as anywhere, its right half past the end.
     const live = new TimeAxis();
     live.setRecording(0, 0);
     live.setLive(true);
     live.extendRecording(600, frames(600));
     live.setPlayhead(600);
     live.setZoom(4);
-    check('zoom 4 at the live edge: nothing maps outside the window',
-        live.map(live.viewStart, live.focus) >= live.viewStart - 1e-9 && live.map(live.viewEnd, live.focus) <= live.viewEnd + 1e-9);
+    const edge = live.focus;
+    check('zoom 4 at the live edge: the focus stays at the end of the window',
+        near(live.map(edge, edge), edge) && Math.abs(edge - live.viewEnd) < 0.05, `focus ${edge.toFixed(3)}, end ${live.viewEnd.toFixed(3)}`);
+    check('zoom 4 at the live edge: the window start, a lens width back, does not move',
+        near(live.map(live.viewStart, edge), live.viewStart));
+    let increasing = true;
+    for (let t = live.viewStart; t < live.viewEnd; t += 0.5) {
+        if (!(live.map(t + 0.5, edge) > live.map(t, edge))) { increasing = false; }
+    }
+    check('zoom 4 at the live edge: time keeps its order across the window', increasing);
 }
 
 {   // the window follows the width of the screen
