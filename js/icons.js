@@ -75,3 +75,18 @@ export function getDownloadSvg(size)
   <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"></path>
 </svg>`;
 }
+
+/**
+ * "Consult instructions for use" (ISO 15223-1, 5.4.3): an open book with an i.
+ *
+ * @param size {number}
+ * @returns {string}
+ */
+export function getInstructionsSvg(size)
+{
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 6C9.5 4 5.5 3.5 2 4.5v14c3.500-1 7.500-.5 10 1.5 2.500-2 6.500-2.500 10-1.500v-14c-3.500-1-7.500-.5-10 1.500zM12 6v14"></path>
+        <path d="M17 10.500v5" stroke-width="2"></path>
+        <circle cx="17" cy="7.800" r="1.300" fill="currentColor" stroke="none"></circle>
+    </svg>`;
+}

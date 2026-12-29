@@ -18,7 +18,8 @@
 #record,
 #stop,
 #micToggle,
-#download {
+#download,
+#instructions {
     padding: 4px;
 }
 

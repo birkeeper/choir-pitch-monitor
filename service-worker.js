@@ -68,6 +68,10 @@ const PRECACHE = [
     "./libraries/tfjs/tfjs.js",
     "./model/distill04_salience_tfjs/model.json",
     "./model/distill04_salience_tfjs/group1-shard1of1.bin",
+    // Bootstrap from the CDN, the same addresses as in the page: on a first visit the page loads them
+    // before this worker is there to cache them.
+    "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css",
+    "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js",
 ];
 
 self.addEventListener("install", (event) => {

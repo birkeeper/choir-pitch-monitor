@@ -14,6 +14,7 @@ import { AudioSource } from './js/audio-source.js';
 import {
     getFileOpenSvg, getPlaySvg, getPauseSvg, getRecordSvg, getStopSvg, getMicSvg, getEmptyMicSvg,
     getDownloadSvg,
+    getInstructionsSvg,
 } from './js/icons.js';
 import { Microphone, listDevices } from './js/microphone.js';
 import { LiveSession } from './js/live-session.js';
@@ -51,6 +52,7 @@ const VERSION = self.APP_VERSION;
 let miniMode = '';
 
 const elements = {
+    instructions: document.getElementById('instructions'),
     version: document.getElementById('version'),
     alerts: document.getElementById('alertPlaceholder'),
     toasts: document.getElementById('toastContainer'),
@@ -127,6 +129,7 @@ elements.miniRecord.innerHTML = getRecordSvg(ICON_SIZE_PX);
 elements.miniDownload.innerHTML = getDownloadSvg(ICON_SIZE_PX);
 elements.miniMic.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
 
+elements.instructions.innerHTML = getInstructionsSvg(ICON_SIZE_PX);
 elements.version.textContent = VERSION;
 
 for (const key of KEY_SIGNATURES) {
