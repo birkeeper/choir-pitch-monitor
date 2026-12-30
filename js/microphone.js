@@ -95,15 +95,16 @@ export class Microphone {
      * read it (Firefox), before the user is asked for access.
      *
      * @param {string} [deviceId] empty for the system default
+     * @param {{optional?: boolean}} [options] optional: take the default if the device is not there
      */
-    async open(deviceId = '') {
+    async open(deviceId = '', { optional = false } = {}) {
         const onPage = typeof window.MediaStreamTrackProcessor === 'function';
         // Only the worklet needs it, but it cannot wait until that is known.
         const context = onPage ? null : new window.AudioContext({ latencyHint: LATENCY_HINT });
         context?.resume().catch(() => {});
         const worker = new Worker(CAPTURE_WORKER_URL, { type: 'module' });
         try {
-            await this.#start(worker, deviceId, onPage, context);
+            await this.#start(worker, deviceId, optional, onPage, context);
         } catch (error) {
             worker.postMessage({ type: 'STOP' });
             worker.terminate();
@@ -117,7 +118,7 @@ export class Microphone {
         this.#listen(worker);
     }
 
-    async #start(worker, deviceId, onPage, context) {
+    async #start(worker, deviceId, optional, onPage, context) {
         if (!onPage) {
             worker.postMessage({ type: 'PROBE' });
             const answer = await reply(worker, START_TIMEOUT_MS, { type: 'TIMEOUT' });
@@ -126,9 +127,9 @@ export class Microphone {
             if (!answer.processor) { throw unsupported('no MediaStreamTrackProcessor on the page or in a worker'); }
         }
 
-        this.#stream = await navigator.mediaDevices.getUserMedia({
+        const capture = (id) => navigator.mediaDevices.getUserMedia({
             audio: {
-                ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+                ...(id ? { deviceId: { exact: id } } : {}),
                 channelCount: { ideal: 2 },
                 // Speech-call processing would distort sustained sung pitch and levels.
                 echoCancellation: false,
@@ -137,6 +138,13 @@ export class Microphone {
                 voiceIsolation: false,
             },
         });
+        try {
+            this.#stream = await capture(deviceId);
+        } catch (error) {
+            const missing = error.name === 'OverconstrainedError' || error.name === 'NotFoundError';
+            if (!(optional && deviceId && missing)) { throw error; }
+            this.#stream = await capture('');
+        }
         const track = this.#stream.getAudioTracks()[0];
         const settings = track.getSettings();
         this.channels = settings.channelCount >= 2 ? 2 : 1;

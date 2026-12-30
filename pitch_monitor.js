@@ -14,9 +14,10 @@ import { AudioSource } from './js/audio-source.js';
 import {
     getFileOpenSvg, getPlaySvg, getPauseSvg, getRecordSvg, getStopSvg, getMicSvg, getEmptyMicSvg,
     getDownloadSvg,
-    getInstructionsSvg,
+    getInstructionsSvg, getExpandSvg, getShrinkSvg,
 } from './js/icons.js';
 import { Microphone, listDevices } from './js/microphone.js';
+import { loadSettings, storeSetting } from './js/settings.js';
 import { LiveSession } from './js/live-session.js';
 import {
     Take, openTakeFile, removeStaleTakeFiles, TAKE_WAV, flacFileName, playbackFileName,
@@ -46,8 +47,8 @@ import {
 const VERSION = self.APP_VERSION;
 
 // The minimised view on show: 'h' (a strip along the top), 'v' (turned, along the left edge), 'c' (the
-// large layout, which fills a narrow window) or ''
-// (the page). Set by watchMiniMode near the end of this module; declared here because functions that
+// large layout, which fills a narrow window), 'z' (that layout zoomed, asked for with the expand
+// button) or '' (the page). Set by watchMiniMode near the end of this module; declared here because functions that
 // run while the module starts (updateOtherKeys, renderControls) look at it.
 let miniMode = '';
 
@@ -100,6 +101,8 @@ const elements = {
     chartTooltip: document.getElementById('chartTooltip'),
     pitchChart: document.getElementById('pitchChart'),
     pitchTooltip: document.getElementById('pitchTooltip'),
+    zoomIn: document.getElementById('zoomIn'),
+    miniShrink: document.getElementById('miniShrink'),
     miniRecord: document.getElementById('miniRecord'),
     miniDownload: document.getElementById('miniDownload'),
     miniMic: document.getElementById('miniMic'),
@@ -125,6 +128,8 @@ elements.record.innerHTML = getRecordSvg(ICON_SIZE_PX);
 elements.stop.innerHTML = getStopSvg(ICON_SIZE_PX);
 elements.micToggle.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
 elements.download.innerHTML = getDownloadSvg(ICON_SIZE_PX);
+elements.zoomIn.innerHTML = getExpandSvg(ICON_SIZE_PX * 0.75);
+elements.miniShrink.innerHTML = getShrinkSvg(ICON_SIZE_PX * 0.75);
 elements.miniRecord.innerHTML = getRecordSvg(ICON_SIZE_PX);
 elements.miniDownload.innerHTML = getDownloadSvg(ICON_SIZE_PX);
 elements.miniMic.innerHTML = getEmptyMicSvg(ICON_SIZE_PX);
@@ -182,11 +187,18 @@ const seek = (seconds) => {
 };
 const ensembleChart = new EnsembleChart(elements.chart, elements.chartTooltip, axis, seek);
 const pitchChart = new PitchChart(elements.pitchChart, elements.pitchTooltip, axis, seek);
+// The layouts with large values and lines over the bands.
+const isLargeLayout = () => miniMode === 'c' || miniMode === 'z';
+// The line in the zoomed view: 3 mm on a 13" screen 162 mm high, about 2.6 arc minutes from 4 m.
+const ZOOMED_LINE_SCREEN_FRACTION = 0.0185;
 const miniStrip = new MiniStrip(elements.miniStrip, axis, seek, () => ({
     turned: miniMode === 'v',
     // In the large layout the spread's value stands between the bands.
-    gap: miniMode === 'c' ? elements.miniSpread.parentElement.offsetHeight : 3,
-    lines: miniMode === 'c',
+    gap: isLargeLayout() ? elements.miniSpread.parentElement.offsetHeight : 3,
+    lines: isLargeLayout(),
+    lineWidth: miniMode === 'z'
+        ? ZOOMED_LINE_SCREEN_FRACTION * parseFloat(document.documentElement.style.getPropertyValue('--screen-height'))
+        : undefined,
 }));
 
 /** Everything about the recording currently loaded. Null until one is analysed. */
@@ -642,11 +654,44 @@ function formatDuration(seconds) {
 const meter = new LevelMeter(elements.meter);
 let meterFrame = 0;
 
+// The devices stored at the last visit that have yet to be chosen in their menus. Until the user has
+// granted microphone access the browser may not say which devices there are.
+const storedDevices = { inputDevice: '', outputDevice: '' };
+
 /** The microphone and speaker menus. Names only appear once the user has granted microphone access. */
 async function refreshDevices() {
     const { inputs, outputs } = await listDevices();
     fillDeviceMenu(elements.inputDevice, inputs, 'Microphone');
     fillDeviceMenu(elements.outputDevice, outputs, 'Speaker');
+    chooseStoredDevice('inputDevice', inputs);
+    chooseStoredDevice('outputDevice', outputs);
+}
+
+/**
+ * Choose the stored device once the devices can be told apart. One that is not among them then is
+ * given up, and the menu stays on the default.
+ */
+function chooseStoredDevice(key, devices) {
+    const id = storedDevices[key];
+    if (!id || !devices.some((device) => device.deviceId)) { return; }
+    storedDevices[key] = '';
+    if (!devices.some((device) => device.deviceId === id)) { return; }
+    elements[key].value = id;
+    if (key === 'outputDevice') { useOutputDevice(); }
+}
+
+/** Play on the output device of the menu; back to the default if it cannot be used. */
+async function useOutputDevice() {
+    if (typeof elements.audio.setSinkId !== 'function') { return true; }
+    try {
+        await elements.audio.setSinkId(elements.outputDevice.value);
+        return true;
+    } catch (error) {
+        elements.outputDevice.value = '';
+        elements.audio.setSinkId('').catch(() => {});
+        alertUser(`Could not use that output device: ${error.message || error.name}`);
+        return false;
+    }
 }
 
 function fillDeviceMenu(menu, devices, fallbackName) {
@@ -709,7 +754,9 @@ async function openMicrophone() {
     if (microphone) { return true; }
     const candidate = new Microphone();
     try {
-        await candidate.open(elements.inputDevice.value);
+        // A stored microphone that the menu does not show yet may be gone: then the default is used.
+        const chosen = elements.inputDevice.value;
+        await candidate.open(chosen || storedDevices.inputDevice, { optional: !chosen });
     } catch (error) {
         debugInfo(`microphone not opened: ${error.name}: ${error.message}`);
         alertUser(microphoneError(error));
@@ -1140,6 +1187,8 @@ elements.stop.addEventListener('click', () => guarded(stopRecording));
 
 // A different microphone takes effect at once in a live session, and otherwise on the next start.
 elements.inputDevice.addEventListener('change', () => {
+    storedDevices.inputDevice = '';
+    storeSetting('inputDevice', elements.inputDevice.value);
     if (state !== 'live') { return; }
     guarded(async () => {
         live.abort();
@@ -1156,23 +1205,22 @@ elements.inputDevice.addEventListener('change', () => {
 // raw take is never changed: a 16-bit copy is made for each setting when it is first played, and
 // the player is moved to it where it was. The choice is remembered for the next visit.
 
-const LOUDNESS_KEY = 'choirPitchMonitor.loudness';
-
 /** The mode the switches select: 'raw', 'loudness' or 'claps'. */
 function loudnessMode() {
     if (elements.claps.checked) { return 'claps'; }
     return elements.loudness.checked ? 'loudness' : 'raw';
 }
 
-function restoreLoudness() {
-    let mode = 'raw';
-    try { mode = localStorage.getItem(LOUDNESS_KEY) ?? 'raw'; } catch { /* no storage */ }
+function showLoudnessMode(mode) {
     elements.claps.checked = mode === 'claps';
     elements.loudness.checked = mode === 'claps' || mode === 'loudness';
 }
 
+// A switch used before the stored settings have arrived keeps what the user chose.
+let loudnessChosen = false;
 function saveLoudness() {
-    try { localStorage.setItem(LOUDNESS_KEY, loudnessMode()); } catch { /* no storage */ }
+    loudnessChosen = true;
+    storeSetting('loudness', loudnessMode());
 }
 
 /** The gain applied, beside the switch; nothing while the raw take plays. */
@@ -1303,7 +1351,6 @@ elements.claps.addEventListener('change', () => {
     saveLoudness();
     applyLoudness();
 });
-restoreLoudness();
 
 // --- FLAC download --------------------------------------------------------------------------
 
@@ -1401,18 +1448,36 @@ elements.download.addEventListener('click', async () => {
 if (typeof HTMLMediaElement.prototype.setSinkId === 'function') {
     elements.outputSetting.classList.remove('d-none');
     elements.outputDevice.addEventListener('change', async () => {
-        try {
-            await elements.audio.setSinkId(elements.outputDevice.value);
-        } catch (error) {
-            elements.outputDevice.value = '';
-            elements.audio.setSinkId('').catch(() => {});
-            alertUser(`Could not use that output device: ${error.message || error.name}`);
-        }
+        storedDevices.outputDevice = '';
+        if (await useOutputDevice()) { storeSetting('outputDevice', elements.outputDevice.value); }
     });
 }
 
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
 refreshDevices();
+
+function takeFromLocalStorage(key) {
+    try {
+        const value = localStorage.getItem(key);
+        localStorage.removeItem(key);
+        return value;
+    } catch {
+        return null;   // no storage
+    }
+}
+
+// The settings of the last visit; what the user has chosen in the meantime stays.
+loadSettings().then((settings) => {
+    if (!loudnessChosen) {
+        // Version 1.1.1 and before kept it in the local storage: taken over once.
+        const earlier = takeFromLocalStorage('choirPitchMonitor.loudness');
+        if (settings.loudness === undefined && earlier) { storeSetting('loudness', earlier); }
+        showLoudnessMode(settings.loudness ?? earlier);
+    }
+    if (!elements.inputDevice.value) { storedDevices.inputDevice = settings.inputDevice ?? ''; }
+    if (!elements.outputDevice.value) { storedDevices.outputDevice = settings.outputDevice ?? ''; }
+    return refreshDevices();
+});
 removeStaleTakeFiles();
 renderControls();
 
@@ -1743,7 +1808,7 @@ elements.miniAlert.addEventListener('click', () => {
 });
 
 axis.subscribe(renderMiniValues);
-watchMiniMode((mode) => {
+const miniWatcher = watchMiniMode((mode) => {
     miniMode = mode;
     closeMiniMenu();
     hideOtherKeys();
@@ -1751,6 +1816,8 @@ watchMiniMode((mode) => {
     if (!mode) { clearMiniAlerts(); }
     renderMiniControls();
 });
+elements.zoomIn.addEventListener('click', () => miniWatcher.setZoomed(true));
+elements.miniShrink.addEventListener('click', () => miniWatcher.setZoomed(false));
 
 // --- keyboard shortcuts -----------------------------------------------------------------------
 // Space plays or pauses, R starts a recording and stops it, M toggles live monitoring, and

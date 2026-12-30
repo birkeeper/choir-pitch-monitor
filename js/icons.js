@@ -90,3 +90,29 @@ export function getInstructionsSvg(size)
         <circle cx="17" cy="7.800" r="1.300" fill="currentColor" stroke="none"></circle>
     </svg>`;
 }
+
+/**
+ * Four arrows into the corners, pointing outwards.
+ *
+ * @param size {number}
+ * @returns {string}
+ */
+export function getExpandSvg(size)
+{
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16">
+        <path d="M6 6 2 2M2 5.5V2h3.5M10 6l4-4M10.5 2H14v3.5M6 10l-4 4M2 10.5V14h3.5M10 10l4 4M14 10.5V14h-3.5"></path>
+    </svg>`;
+}
+
+/**
+ * Four arrows from the corners, pointing inwards.
+ *
+ * @param size {number}
+ * @returns {string}
+ */
+export function getShrinkSvg(size)
+{
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 16 16">
+        <path d="M1.5 1.5 6 6M2.5 6H6V2.5M14.5 1.5 10 6M13.5 6H10V2.5M1.5 14.5 6 10M2.5 10H6v3.5M14.5 14.5 10 10M13.5 10H10v3.5"></path>
+    </svg>`;
+}

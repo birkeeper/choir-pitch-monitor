@@ -1,12 +1,20 @@
 // Cache-first service worker, so the app works offline once installed.
 //
-// Simpler than the one in Choir-practice-midi-player: there is no settings store and no range-
-// request synthesis here, just static assets. The assets are worth caching aggressively though --
+// Simpler than the one in Choir-practice-midi-player: there is no range-request synthesis here, just
+// static assets and a few settings (see js/settings.js). The assets are worth caching aggressively though --
 // the model is about 0.85 MB and TF.js another 1.1 MB.
 
 importScripts("./version.js");
 
-const CACHE_NAME = `choir-pitch-monitor-${self.APP_VERSION}`;
+// Cache storage is shared by all apps of the same origin (on GitHub Pages, all of one user's), so only
+// the caches with this prefix are this app's to delete.
+const CACHE_PREFIX = "choir-pitch-monitor-";
+const CACHE_NAME = `${CACHE_PREFIX}${self.APP_VERSION}`;
+const SETTINGS_PATH = "./settings/";
+
+// Resolves when activation, which copies the settings of the previous version into CACHE_NAME, has
+// finished. A page can ask for them or store one while this worker is still activating.
+let activationComplete = Promise.resolve();
 
 // Everything needed to run offline. The model assets are listed explicitly because a cold start
 // without them fails in a confusing way (the worker loads, then cannot fetch its weights).
@@ -18,6 +26,7 @@ const PRECACHE = [
     "./pitch_monitor.js",
     "./constants.js",
     "./version.js",
+    "./js/settings.js",
     "./manifest.json",
     "./icons/pitchmonitor-icon.svg",
     // Linked in the page: the favicon and the iOS home screen icons.
@@ -85,22 +94,66 @@ self.addEventListener("install", (event) => {
     })());
 });
 
+/** Copy the stored settings of the cache `name` into the current one. */
+async function copySettings(name) {
+    const from = await caches.open(name);
+    const to = await caches.open(CACHE_NAME);
+    for (const request of await from.keys()) {
+        if (!request.url.includes("/settings/")) { continue; }
+        const response = await from.match(request);
+        if (response) { await to.put(request, response); }
+    }
+}
+
 self.addEventListener("activate", (event) => {
-    event.waitUntil((async () => {
-        const names = await caches.keys();
-        await Promise.all(
-            names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name)),
-        );
+    const activation = (async () => {
+        const oldNames = (await caches.keys())
+            .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+            // Oldest version first, so that the newest settings win.
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        // Copied before any is deleted: a failure leaves the old caches in place.
+        for (const name of oldNames) { await copySettings(name); }
+        await Promise.all(oldNames.map((name) => caches.delete(name)));
         await self.clients.claim();
         // 'controllerchange' is unreliable on iOS, so also tell the open pages to reload.
         for (const client of await self.clients.matchAll({ includeUncontrolled: true })) {
             client.postMessage({ type: "activated" });
         }
-    })());
+    })();
+    activationComplete = activation.catch((error) => console.warn("activation failed:", error));
+    event.waitUntil(activation);
 });
 
+/** Every stored setting, by key. */
+async function readSettings() {
+    const cache = await caches.open(CACHE_NAME);
+    const settings = {};
+    for (const request of await cache.keys()) {
+        const key = request.url.split("/settings/")[1];
+        if (key) { settings[key] = await (await cache.match(request)).json(); }
+    }
+    return settings;
+}
+
 self.addEventListener("message", (event) => {
-    if (event.data?.type === "skipWaiting") { self.skipWaiting(); }
+    const { type, key, value } = event.data ?? {};
+    if (type === "skipWaiting") { self.skipWaiting(); }
+    if (type === "storeSetting") {
+        event.waitUntil((async () => {
+            await activationComplete;
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put(`${SETTINGS_PATH}${key}`, new Response(JSON.stringify(value), {
+                headers: { "Content-Type": "application/json" },
+            }));
+        })());
+    }
+    if (type === "loadSettings") {
+        const port = event.ports[0];
+        event.waitUntil((async () => {
+            await activationComplete;
+            port.postMessage(await readSettings());
+        })());
+    }
 });
 
 self.addEventListener("fetch", (event) => {
@@ -110,7 +163,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith((async () => {
         // Page loads ignore the query string, so pitch_monitor.html?DEBUG=true is served from the cached
         // page, also offline. Other requests (scripts, model files) still match on their full URL.
-        const cached = await caches.match(request, { ignoreSearch: request.mode === "navigate" });
+        const own = await caches.open(CACHE_NAME);
+        const cached = await own.match(request, { ignoreSearch: request.mode === "navigate" });
         if (cached) { return cached; }
 
         try {
@@ -118,8 +172,7 @@ self.addEventListener("fetch", (event) => {
             // Cache successful same-origin responses and the CDN's opaque ones alike: Bootstrap is
             // loaded cross-origin, and an opaque response still replays correctly offline.
             if (response && (response.ok || response.type === "opaque")) {
-                const cache = await caches.open(CACHE_NAME);
-                cache.put(request, response.clone());
+                own.put(request, response.clone());
             }
             return response;
         } catch (error) {

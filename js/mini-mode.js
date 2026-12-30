@@ -6,14 +6,18 @@
 //        height (the controls at the bottom, the values at the top)
 //   'c'  the window is narrow, as the smallest Slide Over window of an iPad is (375 px): the controls,
 //        large values and two bands that fill the window's height
+//   'z'  the zoomed view, asked for with the expand button: the large layout with values big enough to
+//        read from about 4 m. It takes the page's place only: a window made small enough for one of
+//        the modes above gets that mode, and the zoomed view returns when it is made larger again.
 //   ''   the normal page
 //
 // A window that takes most of the screen's width is never narrow, however few pixels that is: an app
 // that fills a phone's screen shows the page.
 //
-// The mode is set as <body data-mini="h|v|c">, so that the style sheet can switch the layout, and the
+// The mode is set as <body data-mini="h|v|c|z">, so that the style sheet can switch the layout, and the
 // window's size as the CSS variables --viewport-width and --viewport-height (pixels), which are
-// steadier than vw and vh on iOS.
+// steadier than vw and vh on iOS, and the screen's height as --screen-height, on which the sizes of
+// the zoomed view are based.
 
 export const MINI_SCREEN_FRACTION = 0.25;   // of the screen's height the window must be under for 'h'
 export const MINI_STRIP_WIDTH = 300;        // CSS px the window must be under for 'v': too narrow for the controls of 'c'
@@ -69,25 +73,33 @@ function screenSize() {
 
 /**
  * Follow the window's size and keep <body data-mini> up to date. `onChange(mode)` is called once at
- * the start and whenever the mode changes.
+ * the start and whenever the mode changes. `setZoomed` asks for the zoomed view or leaves it.
  *
- * @returns {{readonly mode: 'h'|'v'|'c'|'', readonly active: boolean}}
+ * @returns {{readonly mode: 'h'|'v'|'c'|'z'|'', readonly active: boolean,
+ *     setZoomed: (on:boolean)=>void}}
  */
 export function watchMiniMode(onChange) {
     let mode = '';
+    let zoomed = false;
     const root = document.documentElement;
-    const update = () => {
-        // Pinched in, the page may report a smaller window (iOS); the window itself has not changed.
-        if ((window.visualViewport?.scale ?? 1) > 1.01) { return; }
-        const width = window.innerWidth;
-        const height = window.innerHeight;
-        root.style.setProperty('--viewport-width', `${width}px`);
-        root.style.setProperty('--viewport-height', `${height}px`);
-        const next = miniModeFor({ width, height, ...screenSize(), previous: mode });
+    // Pinched in, the page may report a smaller window (iOS); the window itself has not changed.
+    const pinched = () => (window.visualViewport?.scale ?? 1) > 1.01;
+    const apply = (next) => {
         if (next === mode) { return; }
         mode = next;
         if (mode) { document.body.dataset.mini = mode; } else { delete document.body.dataset.mini; }
         onChange(mode);
+    };
+    const update = () => {
+        if (pinched()) { return; }
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        const screenNow = screenSize();
+        root.style.setProperty('--viewport-width', `${width}px`);
+        root.style.setProperty('--viewport-height', `${height}px`);
+        root.style.setProperty('--screen-height', `${screenNow.screenHeight}px`);
+        const small = miniModeFor({ width, height, ...screenNow, previous: mode });
+        apply(small || (zoomed ? 'z' : ''));
     };
     window.addEventListener('resize', update);
     window.visualViewport?.addEventListener('resize', update);
@@ -98,5 +110,10 @@ export function watchMiniMode(onChange) {
     return {
         get mode() { return mode; },
         get active() { return mode !== ''; },
+        setZoomed(on) {
+            zoomed = on;
+            // The buttons must work while pinched in too, when the window's size is not to be trusted.
+            if (pinched()) { apply(on ? 'z' : ''); } else { update(); }
+        },
     };
 }

@@ -24,9 +24,9 @@ const BANDS = [
     { key: 'spread', yellow: SPREAD_YELLOW, red: SPREAD_RED, min: SPREAD_PLOT_MIN, max: SPREAD_PLOT_MAX },
 ];
 const LINE = '#fff';
-const LINE_WIDTH = 2.5;
+const LINE_WIDTH = 2.5;                    // px; the layout may ask for a wider one (the zoomed view)
 const LINE_EDGE = 'rgba(0, 0, 0, 0.55)';   // around the line, which would be lost on yellow without it
-const LINE_EDGE_WIDTH = 5;
+const LINE_EDGE_MAX = 10;                  // px the edge adds at most, over both sides; else the line's width
 const ZERO_LINE = 'rgba(0, 0, 0, 0.45)';   // no drift
 const EMPTY = 'rgba(255, 255, 255, 0.06)'; // where a band has no value
 const CURSOR = 'rgba(0, 0, 0, 0.85)';      // dark, to stand out on the coloured bands and from the playhead
@@ -51,8 +51,9 @@ export class MiniStrip {
      * @param {HTMLCanvasElement} canvas
      * @param {import('./time-axis.js').TimeAxis} axis shared with the charts
      * @param {(seconds:number)=>void} onSeek called for a click or a tap
-     * @param {()=>{turned:boolean, gap:number, lines:boolean}} layout whether the strip is turned a
-     *     quarter anticlockwise, the pixels between the bands, and whether to draw the lines
+     * @param {()=>{turned:boolean, gap:number, lines:boolean, lineWidth?:number}} layout whether the
+     *     strip is turned a quarter anticlockwise, the pixels between the bands, whether to draw the
+     *     lines and how wide
      */
     constructor(canvas, axis, onSeek, layout) {
         this.#canvas = canvas;
@@ -271,7 +272,10 @@ export class MiniStrip {
         const first = Math.max(0, latestIndex(time, this.#viewStart));
         const last = Math.min(time.length - 1, latestIndex(time, this.#viewStart + this.#span) + 1);
         const { min, max } = band;
-        const inset = LINE_EDGE_WIDTH / 2;
+        const lineWidth = this.#layout().lineWidth ?? LINE_WIDTH;
+        const edgeWidth = lineWidth + Math.min(lineWidth, LINE_EDGE_MAX);
+        const scale = lineWidth / LINE_WIDTH;       // of the zero line and its dashes
+        const inset = edgeWidth / 2;
         const y = (value) => top + inset
             + ((max - Math.min(max, Math.max(min, value))) / (max - min)) * (height - 2 * inset);
 
@@ -281,8 +285,8 @@ export class MiniStrip {
         context.clip();
         if (min < 0 && max > 0) {
             context.strokeStyle = ZERO_LINE;
-            context.lineWidth = 1;
-            context.setLineDash([4, 4]);
+            context.lineWidth = scale;
+            context.setLineDash([4 * scale, 4 * scale]);
             context.beginPath();
             context.moveTo(0, y(0));
             context.lineTo(this.#width, y(0));
@@ -306,10 +310,10 @@ export class MiniStrip {
         }
         context.lineJoin = 'round';
         context.strokeStyle = LINE_EDGE;
-        context.lineWidth = LINE_EDGE_WIDTH;
+        context.lineWidth = edgeWidth;
         context.stroke();
         context.strokeStyle = LINE;
-        context.lineWidth = LINE_WIDTH;
+        context.lineWidth = lineWidth;
         context.stroke();
         context.restore();
     }
@@ -339,8 +343,10 @@ export class MiniStrip {
             }
             context.stroke();
         };
-        across(this.#axis.playhead, COLORS.playhead, 1.5);
+        // The playhead and the cursor grow with the line, less than in step with it.
+        const marker = Math.sqrt((this.#layout().lineWidth ?? LINE_WIDTH) / LINE_WIDTH);
+        across(this.#axis.playhead, COLORS.playhead, 1.5 * marker);
         const frame = this.#axis.cursorFrame;
-        if (frame !== null) { across(frame * FRAME_DURATION, CURSOR, 2); }
+        if (frame !== null) { across(frame * FRAME_DURATION, CURSOR, 2 * marker); }
     }
 }

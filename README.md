@@ -85,6 +85,12 @@ After a recording, you also see a download button.
     <img src="./icons/Screenshot%20V1.1.1_small.png" alt="The strip view: buttons, two coloured bands and the drift and spread values in one thin strip" width="553" />
 </p>
 
+### Remembered settings
+The app remembers the **loudness** and **claps** switches and the recording and output device, also after an update. If a device is not there when you start the app, it uses the default device.
+
+### Zoomed view
+Tap the button with the four arrows next to **Ensemble** to read the drift and the spread from a distance. The zoomed view looks like the small view, with much bigger numbers and thicker lines. Tap the button with the arrows pointing inward to go back to the full page. If you make the window small, you get the normal small views. When you make it bigger again, the zoomed view comes back.
+
 ### Split View and Slide Over on an iPad
 You can use the app next to another app, for example the app with your sheet music. With **Split View**, the two apps are side by side. With **Slide Over**, the pitch monitor is in a small window on top of the other app. Slide Over needs iPadOS 26.2 or later.
 
