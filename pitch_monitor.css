@@ -480,16 +480,17 @@ body[data-mini="c"] .mini {
     --mini-name: 1.25rem;
 }
 
-/* The zoomed view: the same layout, with the values readable from 4 m on a 13" 1920 x 1080 screen
-   (162 mm high). Their digits must look 20 arc minutes high: 23 mm, or 14.4 % of the screen's height;
-   digits are about 0.72 of the font size, so the font is 20 % of the screen's height. It is taken from
-   the screen, not the window, so that it keeps its size in millimetres whatever the display scaling.
-   The two other limits only keep it inside a smaller window. */
+/* The zoomed view: the same layout, with values to be read from a distance. The font of the values is
+   15 % of the screen's height: on a 13" 1920 x 1080 screen (162 mm high) the digits, about 0.72 of the
+   font size, are 18 mm high. It is taken from the screen, not the window, so that it keeps its size in
+   millimetres whatever the display scaling. The two other limits only keep it inside a smaller
+   window. */
 body[data-mini="z"] .mini {
-    --mini-number: min(0.2 * var(--screen-height, 100vh), 0.25 * var(--viewport-height, 100vh),
-        0.2 * var(--viewport-width, 100vw));
+    --mini-number: min(0.15 * var(--screen-height, 100vh), 0.1875 * var(--viewport-height, 100vh),
+        0.15 * var(--viewport-width, 100vw));
     --mini-row: calc(0.9 * var(--mini-number));
-    --mini-name: calc(0.35 * var(--mini-number));
+    --mini-name: min(0.07 * var(--screen-height, 100vh), 0.0875 * var(--viewport-height, 100vh),
+        0.07 * var(--viewport-width, 100vw));
 }
 
 /* The large layout itself, shared with the zoomed view. */

@@ -189,8 +189,8 @@ const ensembleChart = new EnsembleChart(elements.chart, elements.chartTooltip, a
 const pitchChart = new PitchChart(elements.pitchChart, elements.pitchTooltip, axis, seek);
 // The layouts with large values and lines over the bands.
 const isLargeLayout = () => miniMode === 'c' || miniMode === 'z';
-// The line in the zoomed view: 3 mm on a 13" screen 162 mm high, about 2.6 arc minutes from 4 m.
-const ZOOMED_LINE_SCREEN_FRACTION = 0.0185;
+// The line in the zoomed view: 1.5 mm on a 13" screen 162 mm high.
+const ZOOMED_LINE_SCREEN_FRACTION = 0.00925;
 const miniStrip = new MiniStrip(elements.miniStrip, axis, seek, () => ({
     turned: miniMode === 'v',
     // In the large layout the spread's value stands between the bands.
