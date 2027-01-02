@@ -47,14 +47,14 @@ The first time, the app downloads the analysis model and other files it needs. A
 - **zoom**: a magnifying lens on the time axis around the pointer or the playhead. Use it to look closely at a part of the song.
 
 <p align='center'>
-    <img src="./icons/Screenshot%20V1.1.1.png" alt="The full page, with the drift, spread and pitch charts of a recording" style="display: block; margin: auto; width: 100%;" />
+    <img src="./icons/Screenshot%20v1.1.2.png" alt="The full page, with the drift, spread and pitch charts of a recording" style="display: block; margin: auto; width: 100%;" />
 </p>
 
 ### Make a recording louder
 A recording of a choir often sounds soft. After you record, you see two switches next to **output**: **loudness** and **claps**.
 
 <p align='center'>
-    <img src="./icons/Screenshot%20v1.1.1_recording.png" alt="The controls after a recording, with the loudness and claps switches on and a gain of +18.0 dB" width="694" />
+    <img src="./icons/Screenshot%20v1.1.2_recording.png" alt="The controls after a recording, with the loudness and claps switches on and a gain of +18.0 dB" width="694" />
 </p>
 
 - **loudness** makes the whole recording louder. The loudest moment comes just below the maximum level (at -2 dBFS). The number next to the switch shows how much louder it is relative to the original recording, for example **+18.0 dB**.
@@ -76,17 +76,14 @@ After a recording, you also see a download button.
 **Small view:** you see this in a narrow window, for example the smallest Slide Over window on an iPad.
 
 <p align='center'>
-    <img src="./icons/Screenshot%20V1.1.1_large.png" alt="The large view: big drift and spread values above two coloured bands" width="380" />
+    <img src="./icons/Screenshot%20v1.1.2_large.png" alt="The large view: big drift and spread values above two coloured bands" width="380" />
 </p>
 
 **Strip view:** you see this in a very low window. You can move it to the top or the bottom of the screen. In a very narrow window, the strip stands upright. You can move it to the left or the right side of the screen.
 
 <p align='center'>
-    <img src="./icons/Screenshot%20V1.1.1_small.png" alt="The strip view: buttons, two coloured bands and the drift and spread values in one thin strip" width="553" />
+    <img src="./icons/Screenshot%20v1.1.2_small.png" alt="The strip view: buttons, two coloured bands and the drift and spread values in one thin strip" width="553" />
 </p>
-
-### Remembered settings
-The app remembers the **loudness** and **claps** switches and the recording and output device, also after an update. If a device is not there when you start the app, it uses the default device.
 
 ### Zoomed view
 Tap the button with the four arrows next to **Ensemble** to read the drift and the spread from a distance. The zoomed view looks like the small view, with much bigger numbers and thicker lines. Tap the button with the arrows pointing inward to go back to the full page. If you make the window small, you get the normal small views. When you make it bigger again, the zoomed view comes back.
@@ -155,6 +152,9 @@ With iOS 26.1 or iPadOS 26.1 and later, you can change the level of some built-i
 4. Under **Audio Input**, move the slider until the level is good.
 
 If you do not see the slider, you cannot change the level on your device. If the sound is too loud, put your device further away from the choir. An external microphone can have its own level knob.
+
+### Remembered settings
+The app remembers the **loudness** and **claps** switches and the recording and output device, also after an update. If a device is not there when you start the app, it uses the default device.
 
 ## How it works
 The pitches are found with a neural network that estimates, for every 11.6 ms of audio, which frequencies are sounding at the same time (multiple-F0 estimation). The neural network is the note-estimation model of Bittner et al., fine-tuned for choir singing, in the spirit of the work of Cuesta et al. on multiple-F0 estimation in vocal ensembles. It is run in the browser with [TensorFlow.js](https://www.tensorflow.org/js). The peaks of its output are the detected pitches, from which the drift, the spread and the key are computed.
